@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { BadgeType, Category, Product, RegionType } from "@/lib/catalog";
 import { CredentialUnitInput, useStore } from "@/components/StoreProvider";
+import { uploadImageFile } from "@/lib/upload-client";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Overlays } from "@/components/Overlays";
@@ -236,25 +237,13 @@ export function AdminAccountForm({
     if (!file) return;
     setUploadingSlot(slot);
     setUploadError(null);
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-      const data = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !data.url) {
-        setUploadError(data.error || "Image upload failed.");
-        return;
-      }
-      setSlotUrl(slot, data.url);
-    } catch {
-      setUploadError("Upload request failed.");
-    } finally {
-      setUploadingSlot(null);
+    const res = await uploadImageFile(file);
+    setUploadingSlot(null);
+    if (!res.url) {
+      setUploadError(res.error || "Image upload failed.");
+      return;
     }
+    setSlotUrl(slot, res.url);
   };
 
   const updateUnitField = <K extends keyof CredentialUnitInput>(

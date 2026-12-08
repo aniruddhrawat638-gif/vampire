@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useStore } from "@/components/StoreProvider";
+import { uploadImageFile } from "@/lib/upload-client";
 
 const BANNER_PRESETS = [
   { label: "The Vault Controller", url: "/images/hero-vault.jpg" },
@@ -38,27 +39,16 @@ export function AdminBannerPanel() {
     if (!file) return;
     setUploading(true);
     setBannerMsg(null);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
+    const res = await uploadImageFile(file);
+    setUploading(false);
+    if (!res.url) {
+      setBannerMsg({
+        type: "error",
+        text: res.error || "Failed to upload banner image.",
       });
-      const data = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !data.url) {
-        setBannerMsg({
-          type: "error",
-          text: data.error || "Failed to upload banner image.",
-        });
-        return;
-      }
-      setHeroImage(data.url);
-    } catch {
-      setBannerMsg({ type: "error", text: "Banner upload request failed." });
-    } finally {
-      setUploading(false);
+      return;
     }
+    setHeroImage(res.url);
   };
 
   const handleSave = async (e: React.FormEvent) => {
