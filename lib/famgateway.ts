@@ -9,6 +9,7 @@ export interface FamGatewayCreateResponse {
   checkoutUrl?: string;
   upiIntent?: string;
   expiresAtIst?: string;
+  expiresAt?: string;
 }
 
 export interface FamGatewayStatusResponse {
@@ -19,17 +20,52 @@ export interface FamGatewayStatusResponse {
   amount?: string;
 }
 
+const DEFAULT_SESSION_TTL_MS = 5 * 60 * 1000;
+
+function parseIstDateToIso(istString?: string): string | undefined {
+  if (!istString) return undefined;
+  const trimmed = istString.trim();
+  // Match "DD-MM-YYYY HH:mm:ss" or "YYYY-MM-DD HH:mm:ss"
+  const dmy = trimmed.match(
+    /^(\d{2})-(\d{2})-(\d{4})[ T](\d{2}):(\d{2}):(\d{2})$/
+  );
+  if (dmy) {
+    const [, dd, mm, yyyy, hh, min, ss] = dmy;
+    const ms = Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}+05:30`);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  }
+  const ymd = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/
+  );
+  if (ymd) {
+    const [, yyyy, mm, dd, hh, min, ss] = ymd;
+    const ms = Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}+05:30`);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  }
+  const direct = Date.parse(trimmed);
+  return Number.isFinite(direct) ? new Date(direct).toISOString() : undefined;
+}
+
 export async function createFamGatewayOrder(params: {
   settings: AdminSettings;
   amountInr: number;
   customerName: string;
+  customerEmail?: string;
   customerPhone?: string;
   note: string;
   redirectUrl?: string;
   webhookUrl?: string;
 }): Promise<FamGatewayCreateResponse> {
-  const { settings, amountInr, customerName, customerPhone, note, redirectUrl, webhookUrl } =
-    params;
+  const {
+    settings,
+    amountInr,
+    customerName,
+    customerEmail,
+    customerPhone,
+    note,
+    redirectUrl,
+    webhookUrl,
+  } = params;
 
   if (!settings.famgatewayApiKey) {
     throw new Error(
@@ -52,6 +88,7 @@ export async function createFamGatewayOrder(params: {
     body: JSON.stringify({
       amount: amountInr.toFixed(2),
       customer_name: customerName || "Vampire Mart Collector",
+      customer_email: customerEmail || undefined,
       customer_phone: customerPhone || undefined,
       note,
       redirect_url: redirectUrl,
@@ -69,9 +106,12 @@ export async function createFamGatewayOrder(params: {
       payable_amount?: string;
       upi_id?: string;
       qr_url?: string;
+      qr_code?: string;
       checkout_url?: string;
+      payment_url?: string;
       upi_intent?: string;
       expires_at_ist?: string;
+      expires_at?: string;
     };
   };
 
@@ -83,15 +123,152 @@ export async function createFamGatewayOrder(params: {
     );
   }
 
+  const parsedExpires =
+    parseIstDateToIso(json.data.expires_at) ||
+    parseIstDateToIso(json.data.expires_at_ist);
+  const expiresAt =
+    parsedExpires && Date.parse(parsedExpires) > Date.now()
+      ? parsedExpires
+      : new Date(Date.now() + DEFAULT_SESSION_TTL_MS).toISOString();
+
   return {
     orderId: json.data.order_id,
     amount: json.data.amount || amountInr.toFixed(2),
     payableAmount: json.data.payable_amount || amountInr.toFixed(2),
     upiId: json.data.upi_id,
-    qrUrl: json.data.qr_url,
-    checkoutUrl: json.data.checkout_url,
+    qrUrl: json.data.qr_url || json.data.qr_code,
+    checkoutUrl: json.data.checkout_url || json.data.payment_url,
     upiIntent: json.data.upi_intent,
     expiresAtIst: json.data.expires_at_ist,
+    expiresAt,
+  };
+}
+
+interface RawFamGatewayStatusJson {
+  status?: string;
+  message?: string;
+  error?: string;
+  order_id?: string;
+  amount?: string;
+  order_status?: string;
+  payment_status?: string;
+  txn_status?: string;
+  tx_status?: string;
+  state?: string;
+  utr?: string;
+  paid_at?: string;
+  data?: {
+    order_id?: string;
+    amount?: string;
+    order_status?: string;
+    payment_status?: string;
+    txn_status?: string;
+    tx_status?: string;
+    state?: string;
+    status?: string;
+    utr?: string;
+    paid_at?: string;
+  };
+}
+
+function normalizeStatusToken(raw?: string): FamGatewayStatusResponse["orderStatus"] | null {
+  if (!raw) return null;
+  const token = raw.trim().toUpperCase();
+  if (!token) return null;
+
+  if (
+    token === "SUCCESS" ||
+    token === "PAID" ||
+    token === "COMPLETED" ||
+    token === "VERIFIED" ||
+    token === "SETTLED" ||
+    token === "CAPTURED" ||
+    token === "TRUE"
+  ) {
+    return "SUCCESS";
+  }
+  if (
+    token === "EXPIRED" ||
+    token === "TIMEOUT" ||
+    token === "TIMED_OUT" ||
+    token === "CANCELLED" ||
+    token === "CANCELED"
+  ) {
+    return "EXPIRED";
+  }
+  if (
+    token === "FAILED" ||
+    token === "DECLINED" ||
+    token === "REJECTED"
+  ) {
+    return "FAILED";
+  }
+  if (
+    token === "PENDING" ||
+    token === "CREATED" ||
+    token === "INITIATED" ||
+    token === "AWAITING" ||
+    token === "PROCESSING" ||
+    token === "UNPAID"
+  ) {
+    return "PENDING";
+  }
+  return null;
+}
+
+function parseFamGatewayStatusJson(
+  json: RawFamGatewayStatusJson,
+  fallbackOrderId: string
+): FamGatewayStatusResponse | null {
+  const candidates = [
+    json.data?.payment_status,
+    json.data?.order_status,
+    json.data?.txn_status,
+    json.data?.tx_status,
+    json.data?.state,
+    json.data?.status,
+    json.payment_status,
+    json.order_status,
+    json.txn_status,
+    json.tx_status,
+    json.state,
+    !json.data ? json.status : undefined,
+  ];
+
+  let orderStatus: FamGatewayStatusResponse["orderStatus"] | null = null;
+  for (const candidate of candidates) {
+    const normalized = normalizeStatusToken(candidate);
+    if (normalized) {
+      orderStatus = normalized;
+      break;
+    }
+  }
+
+  const utrRaw = (json.data?.utr || json.utr || "").trim();
+  const hasValidUtr =
+    Boolean(utrRaw) &&
+    utrRaw.toLowerCase() !== "null" &&
+    utrRaw.toLowerCase() !== "none" &&
+    utrRaw.toLowerCase() !== "na";
+
+  // If explicit status is absent (or envelope status is "success") and a UTR is present, treat as paid
+  if (!orderStatus && hasValidUtr) {
+    orderStatus = "SUCCESS";
+  }
+
+  if (!orderStatus) {
+    if (json.status?.toLowerCase() === "error") {
+      return null;
+    }
+    orderStatus = "PENDING";
+  }
+
+  return {
+    orderId: json.data?.order_id || json.order_id || fallbackOrderId,
+    orderStatus,
+    utr: hasValidUtr ? utrRaw : undefined,
+    paidAt: json.data?.paid_at || json.paid_at,
+    amount: json.data?.amount || json.amount,
   };
 }
 
@@ -113,74 +290,62 @@ export async function checkFamGatewayStatus(params: {
   const endpoints = [
     `${baseUrl}/api/verify-order.php?order_id=${encodeURIComponent(famgatewayOrderId)}`,
     `${baseUrl}/api/checkout-status.php?order_id=${encodeURIComponent(famgatewayOrderId)}`,
+    `${baseUrl}/api/verify-order?order_id=${encodeURIComponent(famgatewayOrderId)}`,
+    `${baseUrl}/api/check-order-status?order_id=${encodeURIComponent(famgatewayOrderId)}`,
   ];
 
   let lastError = "Unable to verify FamGateway order status.";
 
   for (const url of endpoints) {
     try {
-      const res = await fetch(url, {
+      const headers = {
+        "X-Api-Key": settings.famgatewayApiKey,
+        Authorization: `Bearer ${settings.famgatewayApiKey}`,
+      };
+
+      let res = await fetch(url, {
         method: "GET",
-        headers: {
-          "X-Api-Key": settings.famgatewayApiKey,
-          Authorization: `Bearer ${settings.famgatewayApiKey}`,
-        },
+        headers,
         cache: "no-store",
       });
 
+      if (res.status === 405) {
+        res = await fetch(url.split("?")[0], {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ order_id: famgatewayOrderId }),
+          cache: "no-store",
+        });
+      }
+
       if (res.status === 404) continue;
 
-      const json = (await res.json().catch(() => ({}))) as {
-        status?: string;
-        message?: string;
-        data?: {
-          order_id?: string;
-          amount?: string;
-          order_status?: string;
-          status?: string;
-          utr?: string;
-          paid_at?: string;
+      if (res.status === 408) {
+        return {
+          orderId: famgatewayOrderId,
+          orderStatus: "EXPIRED",
         };
-        order_id?: string;
-        amount?: string;
-        order_status?: string;
-        utr?: string;
-        paid_at?: string;
-      };
+      }
 
-      if (
-        !res.ok ||
-        (!json.data &&
-          (!json.status || json.status.toLowerCase() === "error"))
-      ) {
-        lastError = json.message || `FamGateway returned HTTP ${res.status}`;
+      const json = (await res.json().catch(() => ({}))) as RawFamGatewayStatusJson;
+
+      if (!res.ok) {
+        const msgToken = normalizeStatusToken(json.status || json.message);
+        if (msgToken === "EXPIRED") {
+          return { orderId: famgatewayOrderId, orderStatus: "EXPIRED" };
+        }
+        lastError =
+          json.message || json.error || `FamGateway returned HTTP ${res.status}`;
         continue;
       }
 
-      const rawStatus = (
-        json.data?.order_status ||
-        json.data?.status ||
-        json.order_status ||
-        (!json.data ? json.status : undefined) ||
-        "PENDING"
-      ).toUpperCase();
-
-      let orderStatus: FamGatewayStatusResponse["orderStatus"] = "PENDING";
-      if (rawStatus === "SUCCESS" || rawStatus === "PAID" || rawStatus === "COMPLETED") {
-        orderStatus = "SUCCESS";
-      } else if (rawStatus === "EXPIRED") {
-        orderStatus = "EXPIRED";
-      } else if (rawStatus === "FAILED") {
-        orderStatus = "FAILED";
+      const parsed = parseFamGatewayStatusJson(json, famgatewayOrderId);
+      if (!parsed) {
+        lastError = json.message || json.error || "FamGateway returned error status";
+        continue;
       }
 
-      return {
-        orderId: json.data?.order_id || json.order_id || famgatewayOrderId,
-        orderStatus,
-        utr: json.data?.utr || json.utr,
-        paidAt: json.data?.paid_at || json.paid_at,
-        amount: json.data?.amount || json.amount,
-      };
+      return parsed;
     } catch (err) {
       lastError = err instanceof Error ? err.message : lastError;
     }

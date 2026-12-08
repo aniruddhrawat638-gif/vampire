@@ -7,7 +7,110 @@ import gsap from "gsap";
 import { Draggable } from "gsap/Draggable";
 import { formatPrice } from "@/lib/catalog";
 import { useStore } from "@/components/StoreProvider";
-import { CloseIcon, SearchIcon } from "@/components/Icons";
+import { CloseIcon, EyeIcon, EyeOffIcon, SearchIcon } from "@/components/Icons";
+
+interface RevealedCredentialItem {
+  productTitle: string;
+  sku: string;
+  unit: {
+    id: string;
+    label: string;
+    username: string;
+    password: string;
+    originalEmail: string;
+    emailPasswordOrPin: string;
+    backupCodes: string;
+  };
+}
+
+interface PendingUpiSession {
+  orderId: string;
+  famgatewayOrderId: string;
+  receiptToken?: string;
+  amountInr: number;
+  amountUsd: number;
+  upiId?: string;
+  qrUrl?: string;
+  checkoutUrl?: string;
+  upiIntent?: string;
+  expiresAt: string;
+  expiresAtIst?: string;
+  email?: string;
+}
+
+interface VerifiedOrderReceipt {
+  orderId: string;
+  famgatewayOrderId?: string;
+  utr?: string;
+  amountInr?: number;
+  amountUsd?: number;
+  email?: string;
+  date?: string;
+  itemsSummary?: string;
+  emailSent?: boolean;
+  emailError?: string;
+  discordNotified?: boolean;
+  discordError?: string;
+  credentials?: RevealedCredentialItem[];
+}
+
+const PENDING_UPI_KEY = "vampire_pending_upi_v1";
+const VERIFIED_RECEIPTS_KEY = "vampire_verified_receipts_v1";
+const ORDER_TOKENS_KEY = "vampire_order_tokens_v1";
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function readStoredToken(orderId: string): string | undefined {
+  try {
+    const raw = window.localStorage.getItem(ORDER_TOKENS_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[orderId];
+  } catch {
+    return undefined;
+  }
+}
+
+function saveStoredToken(orderId: string, token?: string) {
+  if (!token) return;
+  try {
+    const raw = window.localStorage.getItem(ORDER_TOKENS_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[orderId] = token;
+    window.localStorage.setItem(ORDER_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readStoredReceipts(): VerifiedOrderReceipt[] {
+  try {
+    const raw = window.localStorage.getItem(VERIFIED_RECEIPTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as VerifiedOrderReceipt[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendStoredReceipt(receipt: VerifiedOrderReceipt): VerifiedOrderReceipt[] {
+  const existing = readStoredReceipts().filter(
+    (r) => r.orderId !== receipt.orderId
+  );
+  const next = [receipt, ...existing].slice(0, 20);
+  try {
+    window.localStorage.setItem(VERIFIED_RECEIPTS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
 
 const INFO_CONTENT: Record<
   string,
@@ -112,27 +215,39 @@ export function Overlays() {
   const [customerPhone, setCustomerPhone] = useState("");
   const [creatingPayment, setCreatingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
-  const [pendingUpi, setPendingUpi] = useState<{
-    orderId: string;
-    famgatewayOrderId: string;
-    amountInr: number;
-    amountUsd: number;
-    upiId?: string;
-    qrUrl?: string;
-    checkoutUrl?: string;
-    upiIntent?: string;
-    expiresAtIst?: string;
-  } | null>(null);
-  const [verifiedReceipt, setVerifiedReceipt] = useState<{
-    orderId: string;
-    famgatewayOrderId?: string;
-    utr?: string;
-    emailSent?: boolean;
-    emailError?: string;
-    discordNotified?: boolean;
-  } | null>(null);
+  const [verifyWarning, setVerifyWarning] = useState<string | null>(null);
+  const [pendingUpi, setPendingUpi] = useState<PendingUpiSession | null>(null);
+  const [expiredSession, setExpiredSession] = useState<PendingUpiSession | null>(
+    null
+  );
+  const [secondsLeft, setSecondsLeft] = useState<number>(300);
+  const [verifiedReceipt, setVerifiedReceipt] =
+    useState<VerifiedOrderReceipt | null>(null);
+  const [savedReceipts, setSavedReceipts] = useState<VerifiedOrderReceipt[]>(
+    []
+  );
   const [verifyingNow, setVerifyingNow] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [revealedSecretIds, setRevealedSecretIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandedPortalOrderId, setExpandedPortalOrderId] = useState<
+    string | null
+  >(null);
   const bagDrawerRef = useRef<HTMLElement | null>(null);
+
+  const copyValue = (key: string, value: string) => {
+    if (!value) return;
+    void navigator.clipboard?.writeText(value);
+    setCopiedKey(key);
+    window.setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? null : prev));
+    }, 1800);
+  };
+
+  const toggleSecret = (key: string) => {
+    setRevealedSecretIds((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   useEffect(() => {
     if (!isBagOpen || !bagDrawerRef.current) return;
@@ -187,42 +302,117 @@ export function Overlays() {
   }, [products, searchQuery]);
 
   const verifyPaymentOrder = React.useCallback(
-    async (orderId: string) => {
+    async (orderId: string, tokenOverride?: string, forceCheck = false) => {
       setVerifyingNow(true);
+      setVerifyWarning(null);
       try {
+        const token = tokenOverride || readStoredToken(orderId) || "";
+        const params = new URLSearchParams({ orderId });
+        if (token) params.set("token", token);
+        if (forceCheck) params.set("forceCheck", "1");
+
         const res = await fetch(
-          `/api/payments/famgateway/verify?orderId=${encodeURIComponent(orderId)}`,
+          `/api/payments/famgateway/verify?${params.toString()}`,
           { cache: "no-store" }
         );
         const data = (await res.json()) as {
           paid?: boolean;
           status?: string;
+          expired?: boolean;
+          expiresAt?: string;
+          orderId?: string;
+          famgatewayOrderId?: string;
           utr?: string;
           emailSent?: boolean;
           emailError?: string;
           discordNotified?: boolean;
+          discordError?: string;
+          verifyWarning?: string;
+          credentials?: RevealedCredentialItem[];
           error?: string;
-          order?: { famgatewayOrderId?: string };
+          order?: {
+            id?: string;
+            date?: string;
+            email?: string;
+            amountInr?: number;
+            totalUsd?: number;
+            famgatewayOrderId?: string;
+            qrUrl?: string;
+            checkoutUrl?: string;
+            upiIntent?: string;
+            expiresAt?: string;
+            expiresAtIst?: string;
+            items?: { title: string; quantity: number }[];
+          };
         };
 
         if (data.paid) {
-          setPendingUpi(null);
-          setVerifiedReceipt({
-            orderId,
-            famgatewayOrderId: data.order?.famgatewayOrderId,
+          const itemsSummary = data.order?.items
+            ?.map((i) => `${i.title} ×${i.quantity}`)
+            .join(", ");
+          const receipt: VerifiedOrderReceipt = {
+            orderId: data.orderId || data.order?.id || orderId,
+            famgatewayOrderId:
+              data.famgatewayOrderId || data.order?.famgatewayOrderId,
             utr: data.utr,
+            amountInr: data.order?.amountInr,
+            amountUsd: data.order?.totalUsd,
+            email: data.order?.email,
+            date: data.order?.date || new Date().toISOString().slice(0, 10),
+            itemsSummary,
             emailSent: data.emailSent,
             emailError: data.emailError,
             discordNotified: data.discordNotified,
-          });
+            discordError: data.discordError,
+            credentials: Array.isArray(data.credentials) ? data.credentials : [],
+          };
+
+          window.localStorage.removeItem(PENDING_UPI_KEY);
+          const nextReceipts = appendStoredReceipt(receipt);
+          setSavedReceipts(nextReceipts);
+          setPendingUpi(null);
+          setExpiredSession(null);
+          setVerifiedReceipt(receipt);
           clearCart();
           await refreshFromDatabase();
-        } else if (data.status === "EXPIRED" || data.status === "FAILED") {
-          setPaymentError("UPI payment session expired or failed. Please try again.");
-          setPendingUpi(null);
+        } else if (
+          data.expired ||
+          data.status === "EXPIRED" ||
+          data.status === "FAILED"
+        ) {
+          window.localStorage.removeItem(PENDING_UPI_KEY);
+          setPendingUpi((prev) => {
+            const snapshot: PendingUpiSession = prev || {
+              orderId: data.order?.id || orderId,
+              famgatewayOrderId: data.order?.famgatewayOrderId || "",
+              receiptToken: token || undefined,
+              amountInr: data.order?.amountInr || 0,
+              amountUsd: data.order?.totalUsd || 0,
+              qrUrl: data.order?.qrUrl,
+              checkoutUrl: data.order?.checkoutUrl,
+              upiIntent: data.order?.upiIntent,
+              expiresAt:
+                data.expiresAt ||
+                data.order?.expiresAt ||
+                new Date().toISOString(),
+              expiresAtIst: data.order?.expiresAtIst,
+              email: data.order?.email,
+            };
+            setExpiredSession(snapshot);
+            return null;
+          });
+          setPaymentError(
+            data.status === "FAILED"
+              ? "UPI payment failed. Generate a fresh session to retry."
+              : "UPI payment session expired after 5 minutes."
+          );
+        } else if (data.verifyWarning) {
+          setVerifyWarning(data.verifyWarning);
+        } else if (!res.ok && data.error) {
+          setVerifyWarning(data.error);
         }
       } catch {
-        // retry on next interval
+        setVerifyWarning("Checking gateway status — retrying automatically...");
       } finally {
         setVerifyingNow(false);
       }
@@ -230,21 +420,132 @@ export function Overlays() {
     [clearCart, refreshFromDatabase]
   );
 
-  // Auto-verify UPI payment every 4 seconds while payment session is pending
+  // Resume saved pending/verified UPI session or ?order= redirect URL on mount
   useEffect(() => {
-    if (!isBagOpen || !pendingUpi) return;
-    const timer = window.setInterval(() => {
-      void verifyPaymentOrder(pendingUpi.orderId);
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [isBagOpen, pendingUpi, verifyPaymentOrder]);
+    let active = true;
+    const resume = async () => {
+      await Promise.resolve();
+      if (!active) return;
 
-  const handleCheckout = async (e: React.FormEvent) => {
-    e.preventDefault();
+      const receipts = readStoredReceipts();
+      setSavedReceipts(receipts);
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlOrderId = (urlParams.get("order") || "").trim();
+
+      let savedPending: PendingUpiSession | null = null;
+      try {
+        const rawPending = window.localStorage.getItem(PENDING_UPI_KEY);
+        if (rawPending) {
+          savedPending = JSON.parse(rawPending) as PendingUpiSession;
+        }
+      } catch {
+        savedPending = null;
+      }
+
+      if (urlOrderId) {
+        const matchedReceipt = receipts.find((r) => r.orderId === urlOrderId);
+        setIsBagOpen(true);
+        if (matchedReceipt) {
+          setVerifiedReceipt(matchedReceipt);
+          return;
+        }
+        const token =
+          (savedPending?.orderId === urlOrderId
+            ? savedPending.receiptToken
+            : undefined) || readStoredToken(urlOrderId);
+        if (savedPending?.orderId === urlOrderId) {
+          setPendingUpi(savedPending);
+          const diff = Math.max(
+            0,
+            Math.floor((Date.parse(savedPending.expiresAt) - Date.now()) / 1000)
+          );
+          setSecondsLeft(diff);
+        }
+        await verifyPaymentOrder(urlOrderId, token, true);
+        return;
+      }
+
+      if (savedPending) {
+        setPendingUpi(savedPending);
+        const diff = Math.max(
+          0,
+          Math.floor((Date.parse(savedPending.expiresAt) - Date.now()) / 1000)
+        );
+        setSecondsLeft(diff);
+        await verifyPaymentOrder(
+          savedPending.orderId,
+          savedPending.receiptToken
+        );
+      }
+    };
+
+    void resume();
+    return () => {
+      active = false;
+    };
+  }, [setIsBagOpen, verifyPaymentOrder]);
+
+  // Countdown timer for active UPI session (1s tick) + expiry trigger
+  useEffect(() => {
+    if (!pendingUpi) return;
+
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(
+        0,
+        Math.floor((Date.parse(pendingUpi.expiresAt) - Date.now()) / 1000)
+      );
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        void verifyPaymentOrder(
+          pendingUpi.orderId,
+          pendingUpi.receiptToken,
+          true
+        );
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [pendingUpi, verifyPaymentOrder]);
+
+  // Auto-verify UPI payment every 3 seconds + immediately when returning from UPI app/tab
+  useEffect(() => {
+    if (!pendingUpi) return;
+
+    const poll = window.setInterval(() => {
+      void verifyPaymentOrder(pendingUpi.orderId, pendingUpi.receiptToken);
+    }, 3000);
+
+    const handleResumeCheck = () => {
+      if (document.visibilityState === "visible") {
+        void verifyPaymentOrder(pendingUpi.orderId, pendingUpi.receiptToken);
+      }
+    };
+
+    window.addEventListener("focus", handleResumeCheck);
+    document.addEventListener("visibilitychange", handleResumeCheck);
+
+    return () => {
+      window.clearInterval(poll);
+      window.removeEventListener("focus", handleResumeCheck);
+      document.removeEventListener("visibilitychange", handleResumeCheck);
+    };
+  }, [pendingUpi, verifyPaymentOrder]);
+
+  const startCheckoutSession = async (emailOverride?: string) => {
     if (cart.length === 0) return;
+
+    const targetEmail = (emailOverride ?? checkoutEmail).trim();
+    if (!targetEmail || !targetEmail.includes("@")) {
+      setPaymentError("Enter a valid credential delivery email first.");
+      return;
+    }
 
     setCreatingPayment(true);
     setPaymentError(null);
+    setVerifyWarning(null);
+    setExpiredSession(null);
     setVerifiedReceipt(null);
 
     try {
@@ -252,7 +553,7 @@ export function Overlays() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: checkoutEmail.trim(),
+          email: targetEmail,
           customerName: customerName.trim() || undefined,
           customerPhone: customerPhone.trim() || undefined,
           items: cart,
@@ -261,12 +562,14 @@ export function Overlays() {
       const data = (await res.json()) as {
         orderId?: string;
         famgatewayOrderId?: string;
+        receiptToken?: string;
         amountInr?: number;
         amountUsd?: number;
         upiId?: string;
         qrUrl?: string;
         checkoutUrl?: string;
         upiIntent?: string;
+        expiresAt?: string;
         expiresAtIst?: string;
         error?: string;
       };
@@ -276,22 +579,41 @@ export function Overlays() {
         return;
       }
 
-      setPendingUpi({
+      const expiresAt =
+        data.expiresAt || new Date(Date.now() + 5 * 60 * 1000).toISOString();
+
+      const session: PendingUpiSession = {
         orderId: data.orderId,
         famgatewayOrderId: data.famgatewayOrderId,
+        receiptToken: data.receiptToken,
         amountInr: data.amountInr || 0,
         amountUsd: data.amountUsd || cartSubtotalUsd,
         upiId: data.upiId,
         qrUrl: data.qrUrl,
         checkoutUrl: data.checkoutUrl,
         upiIntent: data.upiIntent,
+        expiresAt,
         expiresAtIst: data.expiresAtIst,
-      });
+        email: targetEmail,
+      };
+
+      saveStoredToken(session.orderId, session.receiptToken);
+      window.localStorage.setItem(PENDING_UPI_KEY, JSON.stringify(session));
+
+      setSecondsLeft(
+        Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000))
+      );
+      setPendingUpi(session);
     } catch {
       setPaymentError("Network error while creating FamGateway UPI order.");
     } finally {
       setCreatingPayment(false);
     }
+  };
+
+  const handleCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await startCheckoutSession();
   };
 
   return (
@@ -426,9 +748,35 @@ export function Overlays() {
                     <span className="text-[9.5px] uppercase tracking-[0.18em] font-semibold text-[#932828]">
                       AUTO UPI PAYMENT &middot; FAMGATEWAY
                     </span>
-                    <span className="font-mono text-[10px] text-[#666666]">
-                      {pendingUpi.orderId}
+                    <span
+                      className={`font-mono text-[10px] font-semibold px-2 py-0.5 border ${
+                        secondsLeft <= 60
+                          ? "border-[#932828] text-[#932828] bg-[#fdf8f8]"
+                          : "border-[#111111] text-[#111111] bg-white"
+                      }`}
+                    >
+                      EXPIRES {formatCountdown(secondsLeft)}
                     </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border border-[#e5e5e3] bg-white px-3 py-2">
+                    <div>
+                      <p className="text-[8.5px] uppercase tracking-[0.18em] text-[#777777]">
+                        ORDER ID
+                      </p>
+                      <p className="font-mono text-xs font-semibold text-[#111111]">
+                        {pendingUpi.orderId}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyValue("pending-order", pendingUpi.orderId)
+                      }
+                      className="text-[9px] uppercase tracking-[0.16em] border border-[#dcdcd8] px-2.5 py-1 hover:border-[#111111] cursor-pointer"
+                    >
+                      {copiedKey === "pending-order" ? "COPIED" : "COPY ID"}
+                    </button>
                   </div>
 
                   <div>
@@ -447,6 +795,14 @@ export function Overlays() {
                         <code className="font-mono text-[#111111]">
                           {pendingUpi.upiId}
                         </code>
+                      </p>
+                    )}
+                    {pendingUpi.email && (
+                      <p className="text-[11px] text-[#666666]">
+                        Delivery Email:{" "}
+                        <span className="font-mono text-[#111111]">
+                          {pendingUpi.email}
+                        </span>
                       </p>
                     )}
                   </div>
@@ -483,16 +839,28 @@ export function Overlays() {
                     )}
                   </div>
 
+                  {verifyWarning && (
+                    <p className="font-mono text-[10px] text-[#932828] bg-white border border-[#932828]/30 px-3 py-2">
+                      {verifyWarning}
+                    </p>
+                  )}
+
                   <div className="pt-2 border-t border-[#e5e5e3] flex items-center justify-between gap-3">
                     <span className="text-[10px] uppercase tracking-[0.14em] text-[#555555]">
                       {verifyingNow
                         ? "VERIFYING WITH FAMGATEWAY..."
-                        : "AUTO-VERIFYING EVERY 4S..."}
+                        : "AUTO-VERIFYING EVERY 3S..."}
                     </span>
                     <button
                       type="button"
                       disabled={verifyingNow}
-                      onClick={() => void verifyPaymentOrder(pendingUpi.orderId)}
+                      onClick={() =>
+                        void verifyPaymentOrder(
+                          pendingUpi.orderId,
+                          pendingUpi.receiptToken,
+                          true
+                        )
+                      }
                       className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#111111] underline underline-offset-4 cursor-pointer"
                     >
                       VERIFY NOW
@@ -501,50 +869,339 @@ export function Overlays() {
 
                   <button
                     type="button"
-                    onClick={() => setPendingUpi(null)}
+                    onClick={() => {
+                      window.localStorage.removeItem(PENDING_UPI_KEY);
+                      setPendingUpi(null);
+                    }}
                     className="text-[10px] uppercase tracking-[0.16em] text-[#777777] hover:text-[#111111] underline underline-offset-4 cursor-pointer"
                   >
                     CANCEL &amp; EDIT BAG
                   </button>
                 </div>
-              ) : verifiedReceipt && cart.length === 0 ? (
-                <div className="border border-[#111111] p-5 bg-[#faf9f6] space-y-3">
-                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#111111] font-semibold">
-                    PAYMENT VERIFIED &amp; SAVED IN MONGODB
-                  </p>
-                  <p className="font-editorial text-2xl text-[#111111]">
-                    Order #{verifiedReceipt.orderId}
-                  </p>
-                  <div className="font-mono text-[11px] text-[#555555] space-y-1">
+              ) : expiredSession ? (
+                <div className="border border-[#932828] p-5 bg-[#fdf8f8] space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9.5px] uppercase tracking-[0.18em] font-semibold text-[#932828]">
+                      PAYMENT SESSION EXPIRED
+                    </span>
+                    <span className="font-mono text-[10px] text-[#932828]">
+                      00:00
+                    </span>
+                  </div>
+
+                  <div>
+                    <p className="font-editorial text-2xl text-[#111111]">
+                      Order {expiredSession.orderId}
+                    </p>
+                    <p className="text-xs text-[#555555] mt-1 leading-relaxed">
+                      The 5-minute UPI payment window elapsed before confirmation. Do not pay on the old QR code—generate a fresh UPI session or check once more if you already transferred.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    {cart.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={creatingPayment}
+                        onClick={() =>
+                          void startCheckoutSession(expiredSession.email)
+                        }
+                        className="w-full bg-[#111111] text-white py-3 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a] disabled:opacity-50 cursor-pointer"
+                      >
+                        {creatingPayment
+                          ? "GENERATING NEW SESSION..."
+                          : "GENERATE NEW UPI SESSION"}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={verifyingNow}
+                      onClick={() =>
+                        void verifyPaymentOrder(
+                          expiredSession.orderId,
+                          expiredSession.receiptToken,
+                          true
+                        )
+                      }
+                      className="w-full bg-white border border-[#111111] text-[#111111] py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#f2f1ed] disabled:opacity-50 cursor-pointer"
+                    >
+                      {verifyingNow
+                        ? "CHECKING GATEWAY..."
+                        : "ALREADY PAID? CHECK STATUS AGAIN"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpiredSession(null);
+                        setPaymentError(null);
+                      }}
+                      className="text-[10px] uppercase tracking-[0.16em] text-[#777777] hover:text-[#111111] underline underline-offset-4 cursor-pointer"
+                    >
+                      BACK TO BAG
+                    </button>
+                  </div>
+                </div>
+              ) : verifiedReceipt ? (
+                <div className="border border-[#111111] p-5 bg-[#faf9f6] space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#111111] font-semibold">
+                      PAYMENT VERIFIED &amp; DISPATCHED
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyValue("receipt-order", verifiedReceipt.orderId)
+                      }
+                      className="text-[9px] uppercase tracking-[0.16em] border border-[#111111] bg-white px-2.5 py-1 hover:bg-[#111111] hover:text-white transition-colors cursor-pointer"
+                    >
+                      {copiedKey === "receipt-order" ? "COPIED ID" : "COPY ORDER ID"}
+                    </button>
+                  </div>
+
+                  <div>
+                    <p className="text-[9px] uppercase tracking-[0.18em] text-[#777777]">
+                      ORDER ID
+                    </p>
+                    <p className="font-editorial text-2xl text-[#111111]">
+                      #{verifiedReceipt.orderId}
+                    </p>
+                  </div>
+
+                  <div className="font-mono text-[11px] text-[#555555] space-y-1 border-t border-b border-[#e5e5e3] py-3">
+                    {verifiedReceipt.amountInr !== undefined && (
+                      <p>
+                        Amount Paid: &#8377;
+                        {verifiedReceipt.amountInr.toLocaleString("en-IN")}
+                      </p>
+                    )}
                     {verifiedReceipt.utr && <p>UTR: {verifiedReceipt.utr}</p>}
                     {verifiedReceipt.famgatewayOrderId && (
                       <p>FamGateway: {verifiedReceipt.famgatewayOrderId}</p>
                     )}
                     <p>
-                      Credential Email:{" "}
-                      {verifiedReceipt.emailSent
-                        ? "Dispatched automatically"
-                        : `Pending (${verifiedReceipt.emailError || "check SMTP settings"})`}
+                      Auto Email:{" "}
+                      <span
+                        className={
+                          verifiedReceipt.emailSent
+                            ? "text-[#111111] font-semibold"
+                            : "text-[#932828]"
+                        }
+                      >
+                        {verifiedReceipt.emailSent
+                          ? `Sent to ${verifiedReceipt.email || "your inbox"}`
+                          : `Pending (${verifiedReceipt.emailError || "check SMTP settings"})`}
+                      </span>
                     </p>
                     <p>
                       Discord Sales Alert:{" "}
-                      {verifiedReceipt.discordNotified ? "Sent" : "Skipped"}
+                      <span
+                        className={
+                          verifiedReceipt.discordNotified
+                            ? "text-[#111111] font-semibold"
+                            : "text-[#777777]"
+                        }
+                      >
+                        {verifiedReceipt.discordNotified
+                          ? "Sent"
+                          : `Skipped (${verifiedReceipt.discordError || "webhook not set"})`}
+                      </span>
                     </p>
                   </div>
-                  <p className="text-xs text-[#555555] leading-relaxed">
-                    Purchased credentials have been removed from the active vault and emailed to your handover address.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVerifiedReceipt(null);
-                      setIsBagOpen(false);
-                      setIsAccountOpen(true);
-                    }}
-                    className="mt-2 inline-block bg-[#111111] text-white px-5 py-2.5 text-[10px] uppercase tracking-[0.18em] cursor-pointer"
-                  >
-                    VIEW IN CLIENT PORTAL
-                  </button>
+
+                  {/* Revealed Credentials Section */}
+                  <div className="space-y-3">
+                    <p className="text-[9.5px] uppercase tracking-[0.18em] font-semibold text-[#932828]">
+                      REVEALED ACCOUNT CREDENTIALS
+                    </p>
+                    {verifiedReceipt.credentials &&
+                    verifiedReceipt.credentials.length > 0 ? (
+                      verifiedReceipt.credentials.map((entry, idx) => {
+                        const passKey = `receipt-${entry.unit.id}-${idx}-pass`;
+                        const pinKey = `receipt-${entry.unit.id}-${idx}-pin`;
+                        return (
+                          <div
+                            key={`${entry.unit.id}-${idx}`}
+                            className="bg-white border border-[#111111] p-3.5 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 border-b border-[#ecece9] pb-1.5">
+                              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#111111]">
+                                {entry.productTitle}
+                              </span>
+                              <span className="font-mono text-[9.5px] text-[#777777]">
+                                {entry.sku} &middot; {entry.unit.label}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1.5 font-mono text-[11px]">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[#777777]">Login:</span>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-[#111111] truncate">
+                                    {entry.unit.username || "—"}
+                                  </span>
+                                  {entry.unit.username && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyValue(
+                                          `u-${idx}`,
+                                          entry.unit.username
+                                        )
+                                      }
+                                      className="text-[9px] underline cursor-pointer shrink-0"
+                                    >
+                                      {copiedKey === `u-${idx}` ? "OK" : "COPY"}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[#777777]">Password:</span>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-[#111111]">
+                                    {revealedSecretIds[passKey]
+                                      ? entry.unit.password || "—"
+                                      : "••••••••••••"}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSecret(passKey)}
+                                    className="text-[#555555] hover:text-[#111111] cursor-pointer"
+                                    aria-label="Toggle password visibility"
+                                  >
+                                    {revealedSecretIds[passKey] ? (
+                                      <EyeOffIcon size={13} />
+                                    ) : (
+                                      <EyeIcon size={13} />
+                                    )}
+                                  </button>
+                                  {entry.unit.password && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyValue(
+                                          `p-${idx}`,
+                                          entry.unit.password
+                                        )
+                                      }
+                                      className="text-[9px] underline cursor-pointer shrink-0"
+                                    >
+                                      {copiedKey === `p-${idx}` ? "OK" : "COPY"}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {entry.unit.originalEmail && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[#777777]">OGE Email:</span>
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-[#111111] truncate">
+                                      {entry.unit.originalEmail}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyValue(
+                                          `oge-${idx}`,
+                                          entry.unit.originalEmail
+                                        )
+                                      }
+                                      className="text-[9px] underline cursor-pointer shrink-0"
+                                    >
+                                      {copiedKey === `oge-${idx}` ? "OK" : "COPY"}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {entry.unit.emailPasswordOrPin && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[#777777]">
+                                    Email Pass / PIN:
+                                  </span>
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-[#111111]">
+                                      {revealedSecretIds[pinKey]
+                                        ? entry.unit.emailPasswordOrPin
+                                        : "••••••••"}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSecret(pinKey)}
+                                      className="text-[#555555] hover:text-[#111111] cursor-pointer"
+                                      aria-label="Toggle PIN visibility"
+                                    >
+                                      {revealedSecretIds[pinKey] ? (
+                                        <EyeOffIcon size={13} />
+                                      ) : (
+                                        <EyeIcon size={13} />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyValue(
+                                          `pin-${idx}`,
+                                          entry.unit.emailPasswordOrPin
+                                        )
+                                      }
+                                      className="text-[9px] underline cursor-pointer shrink-0"
+                                    >
+                                      {copiedKey === `pin-${idx}` ? "OK" : "COPY"}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {entry.unit.backupCodes && (
+                                <div className="pt-1 border-t border-[#f0f0ec]">
+                                  <span className="text-[#777777] block text-[9.5px]">
+                                    Backup / Recovery Notes:
+                                  </span>
+                                  <span className="text-[#111111] break-words">
+                                    {entry.unit.backupCodes}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="bg-white border border-[#e5e5e3] p-3 text-xs text-[#555555]">
+                        Vault handover queued for manual concierge release. Quote Order ID{" "}
+                        <strong className="font-mono text-[#111111]">
+                          {verifiedReceipt.orderId}
+                        </strong>{" "}
+                        if needed.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVerifiedReceipt(null);
+                        setIsBagOpen(false);
+                        setIsAccountOpen(true);
+                      }}
+                      className="bg-[#111111] text-white px-5 py-2.5 text-[10px] uppercase tracking-[0.18em] cursor-pointer"
+                    >
+                      VIEW IN CLIENT PORTAL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVerifiedReceipt(null)}
+                      className="text-[10px] uppercase tracking-[0.16em] text-[#666666] hover:text-[#111111] underline underline-offset-4 cursor-pointer"
+                    >
+                      CLOSE RECEIPT
+                    </button>
+                  </div>
                 </div>
               ) : cart.length === 0 ? (
                 <div className="py-16 text-center space-y-3">
@@ -878,36 +1535,136 @@ export function Overlays() {
 
               <div>
                 <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-3">
-                  ACQUISITION HISTORY ({orders.length})
+                  ACQUISITION HISTORY ({savedReceipts.length || orders.length})
                 </h3>
-                <div className="space-y-3">
-                  {orders.map((ord) => (
-                    <div
-                      key={ord.id}
-                      className="border border-[#ecece9] p-4 text-xs space-y-2"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[11px] font-medium text-[#111111]">
-                          {ord.id}
-                        </span>
-                        <span className="text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 border border-[#111111] text-[#111111]">
-                          {ord.status}
-                        </span>
+                {savedReceipts.length > 0 ? (
+                  <div className="space-y-3">
+                    {savedReceipts.map((rec) => {
+                      const isExpanded = expandedPortalOrderId === rec.orderId;
+                      return (
+                        <div
+                          key={rec.orderId}
+                          className="border border-[#ecece9] p-4 text-xs space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-[#111111]">
+                              #{rec.orderId}
+                            </span>
+                            <span className="text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 bg-[#111111] text-white">
+                              DISPATCHED
+                            </span>
+                          </div>
+                          {rec.itemsSummary && (
+                            <div className="text-[11px] text-[#666666]">
+                              {rec.itemsSummary}
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
+                            <span>
+                              {rec.date}
+                              {rec.utr ? ` · UTR: ${rec.utr}` : ""}
+                            </span>
+                            <span className="font-medium text-[#111111] tabular-nums">
+                              {rec.amountInr !== undefined
+                                ? `₹${rec.amountInr.toLocaleString("en-IN")}`
+                                : rec.amountUsd !== undefined
+                                  ? formatPrice(
+                                      rec.amountUsd,
+                                      currency,
+                                      false,
+                                      usdToInrRate
+                                    )
+                                  : ""}
+                            </span>
+                          </div>
+                          {rec.credentials && rec.credentials.length > 0 && (
+                            <div className="pt-2 border-t border-[#f0f0ec]">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedPortalOrderId(
+                                    isExpanded ? null : rec.orderId
+                                  )
+                                }
+                                className="text-[9.5px] uppercase tracking-[0.16em] font-semibold text-[#932828] underline underline-offset-4 cursor-pointer"
+                              >
+                                {isExpanded
+                                  ? "HIDE CREDENTIALS"
+                                  : `REVEAL CREDENTIALS (${rec.credentials.length})`}
+                              </button>
+                              {isExpanded && (
+                                <div className="mt-2.5 space-y-2">
+                                  {rec.credentials.map((entry, idx) => (
+                                    <div
+                                      key={`${rec.orderId}-${idx}`}
+                                      className="bg-[#faf9f6] border border-[#e5e5e3] p-3 font-mono text-[10.5px] space-y-1"
+                                    >
+                                      <p className="font-sans font-semibold text-[10px] uppercase tracking-[0.14em] text-[#111111]">
+                                        {entry.productTitle} ({entry.unit.label})
+                                      </p>
+                                      <p>Login: {entry.unit.username || "—"}</p>
+                                      <p>Password: {entry.unit.password || "—"}</p>
+                                      {entry.unit.originalEmail && (
+                                        <p>OGE: {entry.unit.originalEmail}</p>
+                                      )}
+                                      {entry.unit.emailPasswordOrPin && (
+                                        <p>
+                                          PIN / Pass:{" "}
+                                          {entry.unit.emailPasswordOrPin}
+                                        </p>
+                                      )}
+                                      {entry.unit.backupCodes && (
+                                        <p>Notes: {entry.unit.backupCodes}</p>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : orders.length > 0 ? (
+                  <div className="space-y-3">
+                    {orders.map((ord) => (
+                      <div
+                        key={ord.id}
+                        className="border border-[#ecece9] p-4 text-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[11px] font-medium text-[#111111]">
+                            {ord.id}
+                          </span>
+                          <span className="text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 border border-[#111111] text-[#111111]">
+                            {ord.status}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#666666]">
+                          {ord.items
+                            .map((i) => `${i.title} ×${i.quantity}`)
+                            .join(", ")}
+                        </div>
+                        <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
+                          <span>{ord.date}</span>
+                          <span className="font-medium text-[#111111] tabular-nums">
+                            {formatPrice(
+                              ord.totalUsd,
+                              currency,
+                              false,
+                              usdToInrRate
+                            )}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#666666]">
-                        {ord.items
-                          .map((i) => `${i.title} ×${i.quantity}`)
-                          .join(", ")}
-                      </div>
-                      <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
-                        <span>{ord.date}</span>
-                        <span className="font-medium text-[#111111] tabular-nums">
-                          {formatPrice(ord.totalUsd, currency, false, usdToInrRate)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#777777]">
+                    No verified acquisitions in this browser session yet.
+                  </p>
+                )}
               </div>
             </div>
           </div>

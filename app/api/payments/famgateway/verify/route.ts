@@ -1,13 +1,53 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { connection } from "next/server";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { loadAdminSettings } from "@/lib/settings";
 import { checkFamGatewayStatus } from "@/lib/famgateway";
-import { fulfillVerifiedOrder, StoredOrderDoc } from "@/lib/fulfillment";
+import {
+  decryptOrderCredentials,
+  fulfillVerifiedOrder,
+  sanitizeOrderForClient,
+  StoredOrderDoc,
+} from "@/lib/fulfillment";
+
+function isAuthorizedReceiptToken(
+  providedToken: string,
+  expectedToken?: string
+): boolean {
+  if (!providedToken || !expectedToken) return false;
+  const a = Buffer.from(providedToken, "utf8");
+  const b = Buffer.from(expectedToken, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function buildFulfilledResponse(order: StoredOrderDoc, providedToken: string) {
+  const authorized = isAuthorizedReceiptToken(providedToken, order.receiptToken);
+  const credentials = authorized ? decryptOrderCredentials(order) : [];
+
+  return {
+    paid: true,
+    status: "SUCCESS",
+    orderId: order.id,
+    famgatewayOrderId: order.famgatewayOrderId,
+    utr: order.utr,
+    emailSent: order.emailSent,
+    emailError: order.emailError,
+    discordNotified: order.discordNotified,
+    discordError: order.discordError,
+    dispatchedCount: order.dispatchedCount ?? credentials.length,
+    credentialsAuthorized: authorized,
+    credentials,
+    order: sanitizeOrderForClient(order),
+  };
+}
 
 export async function GET(req: NextRequest) {
   await connection();
   const orderId = (req.nextUrl.searchParams.get("orderId") || "").trim();
+  const token = (req.nextUrl.searchParams.get("token") || "").trim();
+  const forceCheck = req.nextUrl.searchParams.get("forceCheck") === "1";
 
   if (!orderId) {
     return NextResponse.json(
@@ -36,21 +76,32 @@ export async function GET(req: NextRequest) {
   }
 
   if (order.fulfillmentState === "FULFILLED") {
+    return NextResponse.json(buildFulfilledResponse(order, token));
+  }
+
+  const sessionExpiresMs = order.expiresAt
+    ? Date.parse(order.expiresAt)
+    : Date.parse(order.createdAt) + 5 * 60 * 1000;
+  const isLocallyExpired =
+    Number.isFinite(sessionExpiresMs) && Date.now() > sessionExpiresMs;
+
+  if (order.status === "EXPIRED" && !forceCheck) {
     return NextResponse.json({
-      paid: true,
-      status: "SUCCESS",
-      utr: order.utr,
-      emailSent: order.emailSent,
-      discordNotified: order.discordNotified,
-      order,
+      paid: false,
+      status: "EXPIRED",
+      expired: true,
+      expiresAt: order.expiresAt || new Date(sessionExpiresMs).toISOString(),
+      order: sanitizeOrderForClient(order),
     });
   }
 
   if (!order.famgatewayOrderId) {
     return NextResponse.json({
       paid: false,
-      status: "PENDING",
-      order,
+      status: isLocallyExpired ? "EXPIRED" : "PENDING",
+      expired: isLocallyExpired,
+      expiresAt: order.expiresAt,
+      order: sanitizeOrderForClient(order),
     });
   }
 
@@ -70,38 +121,65 @@ export async function GET(req: NextRequest) {
         paidAt: fgStatus.paidAt,
       });
 
-      return NextResponse.json({
-        paid: true,
-        status: "SUCCESS",
-        utr: fgStatus.utr,
-        emailSent: fulfilled?.emailSent,
-        emailError: fulfilled?.emailError,
-        discordNotified: fulfilled?.discordNotified,
-        order: fulfilled,
-      });
+      if (fulfilled) {
+        return NextResponse.json(buildFulfilledResponse(fulfilled, token));
+      }
     }
 
-    if (fgStatus.orderStatus === "EXPIRED" || fgStatus.orderStatus === "FAILED") {
+    if (
+      fgStatus.orderStatus === "EXPIRED" ||
+      fgStatus.orderStatus === "FAILED" ||
+      isLocallyExpired
+    ) {
+      const expiredStatus =
+        fgStatus.orderStatus === "FAILED" && !isLocallyExpired
+          ? "FAILED"
+          : "EXPIRED";
       await db
         .collection("orders")
         .updateOne({ id: order.id }, { $set: { status: "EXPIRED" } });
+
+      return NextResponse.json({
+        paid: false,
+        status: expiredStatus,
+        expired: true,
+        expiresAt: order.expiresAt || new Date(sessionExpiresMs).toISOString(),
+        order: sanitizeOrderForClient({ ...order, status: "EXPIRED" }),
+      });
     }
 
     return NextResponse.json({
       paid: false,
       status: fgStatus.orderStatus,
-      order,
+      expired: false,
+      expiresAt: order.expiresAt || new Date(sessionExpiresMs).toISOString(),
+      order: sanitizeOrderForClient(order),
     });
   } catch (err) {
+    if (isLocallyExpired) {
+      await db
+        .collection("orders")
+        .updateOne({ id: order.id }, { $set: { status: "EXPIRED" } });
+      return NextResponse.json({
+        paid: false,
+        status: "EXPIRED",
+        expired: true,
+        expiresAt: order.expiresAt || new Date(sessionExpiresMs).toISOString(),
+        order: sanitizeOrderForClient({ ...order, status: "EXPIRED" }),
+      });
+    }
+
     return NextResponse.json(
       {
         paid: false,
         status: "PENDING",
-        error:
+        expired: false,
+        expiresAt: order.expiresAt || new Date(sessionExpiresMs).toISOString(),
+        verifyWarning:
           err instanceof Error
             ? err.message
             : "Unable to verify payment with FamGateway.",
-        order,
+        order: sanitizeOrderForClient(order),
       },
       { status: 200 }
     );

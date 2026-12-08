@@ -1,8 +1,80 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { loadAdminSettings } from "@/lib/settings";
 import { checkFamGatewayStatus } from "@/lib/famgateway";
 import { fulfillVerifiedOrder, StoredOrderDoc } from "@/lib/fulfillment";
+
+interface WebhookPayload {
+  order_id?: string;
+  event?: string;
+  status?: string;
+  payment_status?: string;
+  order_status?: string;
+  utr?: string;
+  paid_at?: string;
+  data?: {
+    order_id?: string;
+    status?: string;
+    payment_status?: string;
+    order_status?: string;
+    utr?: string;
+    paid_at?: string;
+  };
+}
+
+async function parseWebhookBody(req: NextRequest): Promise<{
+  rawText: string;
+  payload: WebhookPayload;
+}> {
+  const rawText = await req.text().catch(() => "");
+  const contentType = req.headers.get("content-type") || "";
+
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const params = new URLSearchParams(rawText);
+    return {
+      rawText,
+      payload: {
+        order_id: params.get("order_id") || undefined,
+        event: params.get("event") || undefined,
+        status: params.get("status") || undefined,
+        payment_status: params.get("payment_status") || undefined,
+        order_status: params.get("order_status") || undefined,
+        utr: params.get("utr") || undefined,
+        paid_at: params.get("paid_at") || undefined,
+      },
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(rawText || "{}") as WebhookPayload;
+    return { rawText, payload: parsed };
+  } catch {
+    return { rawText, payload: {} };
+  }
+}
+
+function hasValidWebhookSignature(
+  req: NextRequest,
+  rawText: string,
+  apiKey: string
+): boolean {
+  if (!apiKey || !rawText) return false;
+  const sigHeader = (
+    req.headers.get("x-famgateway-signature") ||
+    req.headers.get("x-webhook-signature") ||
+    ""
+  ).trim();
+  if (!sigHeader) return false;
+  const cleanSig = sigHeader.replace(/^sha256=/i, "");
+  const expected = crypto
+    .createHmac("sha256", apiKey)
+    .update(rawText)
+    .digest("hex");
+  const a = Buffer.from(cleanSig, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 export async function POST(req: NextRequest) {
   const { db, error } = await getDatabaseIfAvailable();
@@ -13,16 +85,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rawBody = (await req.json().catch(() => ({}))) as {
-    order_id?: string;
-    data?: { order_id?: string; utr?: string; paid_at?: string };
-    utr?: string;
-    paid_at?: string;
-  };
+  const { rawText, payload } = await parseWebhookBody(req);
 
   const famgatewayOrderId = (
-    rawBody.order_id ||
-    rawBody.data?.order_id ||
+    payload.order_id ||
+    payload.data?.order_id ||
+    req.nextUrl.searchParams.get("order_id") ||
     ""
   ).trim();
 
@@ -36,7 +104,7 @@ export async function POST(req: NextRequest) {
   const order = await db
     .collection<StoredOrderDoc>("orders")
     .findOne(
-      { famgatewayOrderId },
+      { $or: [{ famgatewayOrderId }, { id: famgatewayOrderId }] },
       { projection: { _id: 0 } }
     );
 
@@ -51,17 +119,67 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, alreadyFulfilled: true, orderId: order.id });
   }
 
-  // Re-verify directly against FamGateway API before releasing credentials
   const settings = await loadAdminSettings(db);
-  const verified = await checkFamGatewayStatus({
-    settings,
-    famgatewayOrderId,
-  });
+  const sigVerified = hasValidWebhookSignature(
+    req,
+    rawText,
+    settings.famgatewayApiKey
+  );
 
-  if (verified.orderStatus !== "SUCCESS") {
+  // Cross-verify directly against FamGateway API (or honor HMAC-signed success payload if API check fails transiently)
+  let verifiedStatus: "SUCCESS" | "PENDING" | "EXPIRED" | "FAILED" = "PENDING";
+  let utr = payload.utr || payload.data?.utr;
+  let paidAt = payload.paid_at || payload.data?.paid_at;
+
+  try {
+    const verified = await checkFamGatewayStatus({
+      settings,
+      famgatewayOrderId: order.famgatewayOrderId || famgatewayOrderId,
+    });
+    verifiedStatus = verified.orderStatus;
+    utr = verified.utr || utr;
+    paidAt = verified.paidAt || paidAt;
+  } catch {
+    if (sigVerified) {
+      const hookStatus = (
+        payload.data?.payment_status ||
+        payload.data?.order_status ||
+        payload.data?.status ||
+        payload.payment_status ||
+        payload.order_status ||
+        payload.status ||
+        payload.event ||
+        ""
+      ).toUpperCase();
+      if (
+        hookStatus.includes("SUCCESS") ||
+        hookStatus.includes("PAID") ||
+        hookStatus.includes("COMPLETED")
+      ) {
+        verifiedStatus = "SUCCESS";
+      } else if (hookStatus.includes("EXPIRED")) {
+        verifiedStatus = "EXPIRED";
+      } else if (hookStatus.includes("FAILED")) {
+        verifiedStatus = "FAILED";
+      }
+    }
+  }
+
+  if (verifiedStatus === "EXPIRED" || verifiedStatus === "FAILED") {
+    await db
+      .collection("orders")
+      .updateOne({ id: order.id }, { $set: { status: "EXPIRED" } });
     return NextResponse.json({
       ok: false,
-      status: verified.orderStatus,
+      status: verifiedStatus,
+      orderId: order.id,
+    });
+  }
+
+  if (verifiedStatus !== "SUCCESS") {
+    return NextResponse.json({
+      ok: false,
+      status: verifiedStatus,
       orderId: order.id,
     });
   }
@@ -69,8 +187,8 @@ export async function POST(req: NextRequest) {
   const fulfilled = await fulfillVerifiedOrder({
     db,
     orderId: order.id,
-    utr: verified.utr || rawBody.utr || rawBody.data?.utr,
-    paidAt: verified.paidAt || rawBody.paid_at || rawBody.data?.paid_at,
+    utr,
+    paidAt,
   });
 
   return NextResponse.json({

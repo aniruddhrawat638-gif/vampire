@@ -8,6 +8,27 @@ export interface DispatchedItemEmail {
   unit: VaultCredentialUnit;
 }
 
+function formatUsdAmount(amountUsd: number): string {
+  return amountUsd > 0 && amountUsd < 1
+    ? Math.max(0.01, amountUsd).toFixed(2)
+    : amountUsd.toLocaleString("en-US");
+}
+
+function createSmtpTransport(settings: AdminSettings) {
+  const port = Number(settings.smtpPort) || 465;
+  const secure =
+    port === 465 ? true : port === 587 ? false : Boolean(settings.smtpSecure);
+  return nodemailer.createTransport({
+    host: (settings.smtpHost || "smtp.gmail.com").trim(),
+    port,
+    secure,
+    auth: {
+      user: settings.smtpEmail.trim(),
+      pass: settings.smtpPassword,
+    },
+  });
+}
+
 export async function sendCredentialDispatchEmail(params: {
   settings: AdminSettings;
   toEmail: string;
@@ -29,34 +50,31 @@ export async function sendCredentialDispatchEmail(params: {
   }
 
   try {
-    const transporter = nodemailer.createTransport({
-      host: settings.smtpHost || "smtp.gmail.com",
-      port: settings.smtpPort || 465,
-      secure: settings.smtpSecure,
-      auth: {
-        user: settings.smtpEmail,
-        pass: settings.smtpPassword,
-      },
-    });
+    const transporter = createSmtpTransport(settings);
+    const usdLabel = formatUsdAmount(amountUsd);
 
     const textLines = [
       `VAMPIRE MART — VERIFIED ARCHIVE DISPATCH`,
       `Order ID: ${orderId}`,
       famgatewayOrderId ? `FamGateway Order ID: ${famgatewayOrderId}` : "",
       utr ? `UPI UTR: ${utr}` : "",
-      `Amount Paid: ₹${amountInr.toLocaleString("en-IN")} ($${amountUsd.toLocaleString("en-US")})`,
+      `Amount Paid: ₹${amountInr.toLocaleString("en-IN")} ($${usdLabel})`,
       ``,
       `DISPATCHED CREDENTIALS:`,
-      ...items.map((entry, idx) =>
-        [
-          `--- [${idx + 1}] ${entry.productTitle} (${entry.sku} · ${entry.unit.label}) ---`,
-          `Username / Login: ${entry.unit.username || "—"}`,
-          `Password: ${entry.unit.password || "—"}`,
-          `Original Email (OGE): ${entry.unit.originalEmail || "—"}`,
-          `Email Pass / OTT PIN: ${entry.unit.emailPasswordOrPin || "—"}`,
-          `Backup Codes / Notes: ${entry.unit.backupCodes || "—"}`,
-        ].join("\n")
-      ),
+      ...(items.length > 0
+        ? items.map((entry, idx) =>
+            [
+              `--- [${idx + 1}] ${entry.productTitle} (${entry.sku} · ${entry.unit.label}) ---`,
+              `Username / Login: ${entry.unit.username || "—"}`,
+              `Password: ${entry.unit.password || "—"}`,
+              `Original Email (OGE): ${entry.unit.originalEmail || "—"}`,
+              `Email Pass / OTT PIN: ${entry.unit.emailPasswordOrPin || "—"}`,
+              `Backup Codes / Notes: ${entry.unit.backupCodes || "—"}`,
+            ].join("\n")
+          )
+        : [
+            `Automated vault unit assignment is pending manual concierge handover. Reference Order ID ${orderId}.`,
+          ]),
       ``,
       `Please change your recovery details and enable 2FA immediately upon handover.`,
     ].filter(Boolean);
@@ -90,7 +108,7 @@ export async function sendCredentialDispatchEmail(params: {
         </p>
         ${htmlRows}
         <p style="font-size:11px;color:#777;margin-top:18px;border-top:1px solid #ecece9;padding-top:12px;">
-          Paid: ₹${amountInr.toLocaleString("en-IN")} ($${amountUsd.toLocaleString("en-US")}). Please update 2FA and recovery credentials immediately.
+          Paid: ₹${amountInr.toLocaleString("en-IN")} ($${usdLabel}). Please update 2FA and recovery credentials immediately.
         </p>
       </div>
     `;
@@ -124,15 +142,7 @@ export async function sendTestSmtpEmail(
   }
 
   try {
-    const transporter = nodemailer.createTransport({
-      host: settings.smtpHost || "smtp.gmail.com",
-      port: settings.smtpPort || 465,
-      secure: settings.smtpSecure,
-      auth: {
-        user: settings.smtpEmail,
-        pass: settings.smtpPassword,
-      },
-    });
+    const transporter = createSmtpTransport(settings);
 
     await transporter.sendMail({
       from: `"${settings.senderName}" <${settings.smtpEmail}>`,

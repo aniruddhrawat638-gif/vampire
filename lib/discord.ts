@@ -4,17 +4,22 @@ async function postDiscordWebhook(
   webhookUrl: string,
   payload: Record<string, unknown>
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!webhookUrl) {
+  const cleanUrl = (webhookUrl || "").trim();
+  if (!cleanUrl) {
     return { ok: false, error: "Webhook URL not configured." };
   }
   try {
-    const res = await fetch(webhookUrl, {
+    const res = await fetch(cleanUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      return { ok: false, error: `Discord returned HTTP ${res.status}` };
+      const text = await res.text().catch(() => "");
+      return {
+        ok: false,
+        error: `Discord returned HTTP ${res.status}${text ? `: ${text.slice(0, 120)}` : ""}`,
+      };
     }
     return { ok: true };
   } catch (err) {
@@ -40,6 +45,11 @@ export async function sendDiscordSalesAlert(params: {
   const url = params.settings.discordSalesWebhookUrl;
   if (!url) return { ok: false, error: "Sales webhook URL not configured." };
 
+  const usdFormatted =
+    params.amountUsd > 0 && params.amountUsd < 1
+      ? Math.max(0.01, params.amountUsd).toFixed(2)
+      : params.amountUsd.toLocaleString("en-US");
+
   return postDiscordWebhook(url, {
     username: "Vampire Mart Vault",
     embeds: [
@@ -47,10 +57,10 @@ export async function sendDiscordSalesAlert(params: {
         title: `Verified UPI Sale · ${params.orderId}`,
         color: 0x111111,
         fields: [
-          { name: "Buyer Email", value: params.buyerEmail, inline: true },
+          { name: "Buyer Email", value: params.buyerEmail || "Collector", inline: true },
           {
             name: "Amount Paid",
-            value: `₹${params.amountInr.toLocaleString("en-IN")} ($${params.amountUsd.toLocaleString("en-US")})`,
+            value: `₹${params.amountInr.toLocaleString("en-IN")} ($${usdFormatted})`,
             inline: true,
           },
           {

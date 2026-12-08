@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { loadAdminSettings } from "@/lib/settings";
@@ -103,6 +104,7 @@ export async function POST(req: NextRequest) {
       settings,
       amountInr,
       customerName: (body.customerName || email.split("@")[0] || "Collector").trim(),
+      customerEmail: email,
       customerPhone: body.customerPhone?.trim(),
       note: `Vampire Mart ${orderId}`,
       redirectUrl: `${origin}/?order=${encodeURIComponent(orderId)}`,
@@ -121,6 +123,10 @@ export async function POST(req: NextRequest) {
   }
 
   const now = new Date().toISOString();
+  const expiresAt =
+    fgOrder.expiresAt || new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  const receiptToken = crypto.randomBytes(24).toString("hex");
+
   const orderDoc: StoredOrderDoc = {
     id: orderId,
     date: now.slice(0, 10),
@@ -134,6 +140,9 @@ export async function POST(req: NextRequest) {
     qrUrl: fgOrder.qrUrl,
     checkoutUrl: fgOrder.checkoutUrl,
     upiIntent: fgOrder.upiIntent,
+    expiresAt,
+    expiresAtIst: fgOrder.expiresAtIst,
+    receiptToken,
     status: "PAYMENT PENDING",
     fulfillmentState: "PENDING_FULFILLMENT",
     createdAt: now,
@@ -151,7 +160,10 @@ export async function POST(req: NextRequest) {
       qrUrl: fgOrder.qrUrl,
       checkoutUrl: fgOrder.checkoutUrl,
       upiIntent: fgOrder.upiIntent,
+      expiresAt,
       expiresAtIst: fgOrder.expiresAtIst,
+      receiptToken,
+      items: lineItems,
     },
     { status: 201 }
   );

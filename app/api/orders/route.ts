@@ -17,7 +17,7 @@ export async function GET() {
 
   const orders = await db
     .collection("orders")
-    .find({}, { projection: { _id: 0 } })
+    .find({}, { projection: { _id: 0, receiptToken: 0, dispatchedCredentialsEncrypted: 0 } })
     .sort({ createdAt: -1 })
     .toArray();
 
