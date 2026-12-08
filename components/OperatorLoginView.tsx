@@ -1,37 +1,14 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import Script from "next/script";
 import { EyeIcon, EyeOffIcon } from "@/components/Icons";
-
-declare global {
-  interface Window {
-    turnstile?: {
-      render: (
-        container: HTMLElement,
-        options: {
-          sitekey: string;
-          theme?: "light" | "dark" | "auto";
-          callback?: (token: string) => void;
-          "expired-callback"?: () => void;
-          "error-callback"?: () => void;
-        }
-      ) => string;
-      reset: (widgetId?: string) => void;
-    };
-  }
-}
 
 export function OperatorLoginView({
   portalBasePath,
-  turnstileSiteKey,
-  turnstileEnabled,
   totpRequired = false,
 }: {
   portalBasePath: string;
-  turnstileSiteKey: string;
-  turnstileEnabled: boolean;
   totpRequired?: boolean;
 }) {
   const router = useRouter();
@@ -42,39 +19,8 @@ export function OperatorLoginView({
   const [trustTerminal, setTrustTerminal] = useState(false);
   const [showResetHint, setShowResetHint] = useState(false);
 
-  const [turnstileToken, setTurnstileToken] = useState("");
-  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
-  const widgetIdRef = useRef<string | null>(null);
-
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const mountTurnstile = () => {
-    if (
-      !turnstileEnabled ||
-      !turnstileSiteKey ||
-      !turnstileContainerRef.current ||
-      !window.turnstile
-    ) {
-      return;
-    }
-    if (widgetIdRef.current) return;
-    widgetIdRef.current = window.turnstile.render(
-      turnstileContainerRef.current,
-      {
-        sitekey: turnstileSiteKey,
-        theme: "light",
-        callback: (token: string) => setTurnstileToken(token),
-        "expired-callback": () => setTurnstileToken(""),
-        "error-callback": () => setTurnstileToken(""),
-      }
-    );
-  };
-
-  useEffect(() => {
-    mountTurnstile();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,7 +36,6 @@ export function OperatorLoginView({
           password,
           totpCode,
           trustTerminal,
-          turnstileToken,
         }),
       });
 
@@ -103,10 +48,6 @@ export function OperatorLoginView({
         setErrorMessage(
           data.error || "Invalid operator credentials or verification failed."
         );
-        if (widgetIdRef.current && window.turnstile) {
-          window.turnstile.reset(widgetIdRef.current);
-          setTurnstileToken("");
-        }
         return;
       }
 
@@ -121,13 +62,6 @@ export function OperatorLoginView({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f6f5f2] text-[#111111]">
-      {turnstileEnabled && turnstileSiteKey && (
-        <Script
-          src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
-          strategy="afterInteractive"
-          onLoad={mountTurnstile}
-        />
-      )}
 
       {/* Minimal Centered Brand Header */}
       <header className="w-full bg-white border-b border-[#ecece9] h-16 flex items-center justify-center">
@@ -252,22 +186,6 @@ export function OperatorLoginView({
                   placeholder="000 000"
                   className="w-full border border-[#dcdcd8] bg-white px-3.5 py-2.5 font-mono text-xs text-[#111111] placeholder:text-[#999999] focus:outline-none focus:border-[#111111]"
                 />
-              </div>
-            )}
-
-            {/* Cloudflare Turnstile Bot Protection Widget */}
-            {turnstileEnabled && turnstileSiteKey ? (
-              <div className="pt-1 flex justify-center">
-                <div ref={turnstileContainerRef} />
-              </div>
-            ) : (
-              <div className="border border-[#ecece9] bg-[#faf9f6] px-3 py-2 flex items-center justify-between">
-                <span className="text-[9px] uppercase tracking-[0.14em] text-[#777777]">
-                  CLOUDFLARE BOT SHIELD
-                </span>
-                <span className="text-[9px] font-mono text-[#666666]">
-                  ADD TURNSTILE KEYS IN ADMIN
-                </span>
               </div>
             )}
 

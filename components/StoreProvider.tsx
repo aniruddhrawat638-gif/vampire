@@ -30,7 +30,11 @@ export interface OrderRecord {
   items: { title: string; priceUsd: number; quantity: number }[];
   totalUsd: number;
   amountInr?: number;
+  paymentMethod?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO" | "MANUAL";
   famgatewayOrderId?: string;
+  txId?: string;
+  approvalMode?: "AUTO" | "MANUAL";
+  approvedBy?: string;
   utr?: string;
   emailSent?: boolean;
   emailError?: string;
@@ -99,6 +103,9 @@ interface StoreContextValue {
   dbConnected: boolean | null;
   dbError: string | null;
   usdToInrRate: number;
+  atlosEnabled: boolean;
+  atlosMerchantId: string;
+  atlosWidgetUrl: string;
   refreshFromDatabase: () => Promise<void>;
   loadAdminData: () => Promise<void>;
   createVaultListing: (
@@ -231,6 +238,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [dbConnected, setDbConnected] = useState<boolean | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
   const [usdToInrRate, setUsdToInrRate] = useState<number>(84.5);
+  const [atlosEnabled, setAtlosEnabled] = useState<boolean>(false);
+  const [atlosMerchantId, setAtlosMerchantId] = useState<string>("");
+  const [atlosWidgetUrl, setAtlosWidgetUrl] = useState<string>(
+    "https://atlos.io/packages/app/atlos.js"
+  );
 
   const [isBagOpen, setIsBagOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -258,6 +270,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const data = (await prodRes.json()) as {
           products?: Product[];
           usdToInrRate?: number;
+          atlosEnabled?: boolean;
+          atlosMerchantId?: string;
+          atlosWidgetUrl?: string;
           dbConnected?: boolean;
           dbError?: string | null;
         };
@@ -265,6 +280,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setDbError(data.dbError ?? null);
         if (typeof data.usdToInrRate === "number" && data.usdToInrRate > 0) {
           setUsdToInrRate(data.usdToInrRate);
+        }
+        if (typeof data.atlosEnabled === "boolean") {
+          setAtlosEnabled(data.atlosEnabled);
+        }
+        if (typeof data.atlosMerchantId === "string") {
+          setAtlosMerchantId(data.atlosMerchantId);
+        }
+        if (typeof data.atlosWidgetUrl === "string" && data.atlosWidgetUrl) {
+          setAtlosWidgetUrl(data.atlosWidgetUrl);
         }
         if (data.dbConnected && Array.isArray(data.products) && data.products.length > 0) {
           const liveProducts = data.products as Product[];
@@ -302,6 +326,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const data = (await prodRes.json()) as {
           products?: Product[];
           usdToInrRate?: number;
+          atlosEnabled?: boolean;
+          atlosMerchantId?: string;
+          atlosWidgetUrl?: string;
           dbConnected?: boolean;
           dbError?: string | null;
         };
@@ -309,6 +336,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setDbError(data.dbError ?? null);
         if (typeof data.usdToInrRate === "number" && data.usdToInrRate > 0) {
           setUsdToInrRate(data.usdToInrRate);
+        }
+        if (typeof data.atlosEnabled === "boolean") {
+          setAtlosEnabled(data.atlosEnabled);
+        }
+        if (typeof data.atlosMerchantId === "string") {
+          setAtlosMerchantId(data.atlosMerchantId);
+        }
+        if (typeof data.atlosWidgetUrl === "string" && data.atlosWidgetUrl) {
+          setAtlosWidgetUrl(data.atlosWidgetUrl);
         }
         if (data.dbConnected && Array.isArray(data.products) && data.products.length > 0) {
           const liveProducts = data.products as Product[];
@@ -687,6 +723,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     dbConnected,
     dbError,
     usdToInrRate,
+    atlosEnabled,
+    atlosMerchantId,
+    atlosWidgetUrl,
     refreshFromDatabase,
     loadAdminData,
     createVaultListing,

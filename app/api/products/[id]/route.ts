@@ -72,7 +72,7 @@ function normalizeUnits(
   list?: VaultCredentialUnit[],
   single?: VaultCredentials
 ): VaultCredentialUnit[] {
-  if (Array.isArray(list) && list.length > 0) {
+  if (Array.isArray(list)) {
     return list.map((u, idx) => ({
       id: u.id || `unit-${idx + 1}`,
       label: (u.label || `Unit #${String(idx + 1).padStart(2, "0")}`).trim(),
@@ -161,7 +161,8 @@ export async function PUT(
         : [image, "/images/hero-vault.jpg", "/images/vault-box.jpg"];
 
   const units =
-    body.updateCredentials && (body.credentialsList?.length || body.credentials)
+    body.updateCredentials &&
+    (Array.isArray(body.credentialsList) || body.credentials)
       ? normalizeUnits(body.credentialsList, body.credentials)
       : null;
 

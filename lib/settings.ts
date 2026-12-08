@@ -18,6 +18,10 @@ export interface AdminSettings {
   mongodbDb: string;
   famgatewayBaseUrl: string;
   famgatewayApiKey: string;
+  atlosMerchantId: string;
+  atlosApiSecret: string;
+  atlosApiBaseUrl: string;
+  atlosWidgetUrl: string;
   usdToInrRate: number;
   smtpHost: string;
   smtpPort: number;
@@ -35,6 +39,10 @@ interface StoredAdminSettingsDoc {
   _id?: string;
   famgatewayBaseUrl?: string;
   famgatewayApiKeyEncrypted?: EncryptedVaultBlob | null;
+  atlosMerchantId?: string;
+  atlosApiSecretEncrypted?: EncryptedVaultBlob | null;
+  atlosApiBaseUrl?: string;
+  atlosWidgetUrl?: string;
   usdToInrRate?: number;
   smtpHost?: string;
   smtpPort?: number;
@@ -61,6 +69,15 @@ export function getDefaultSettings(): AdminSettings {
     }
   }
 
+  let runtimeAtlosSecret = "";
+  if (cfg.atlosApiSecretEncrypted) {
+    try {
+      runtimeAtlosSecret = decryptRuntimeSecret(cfg.atlosApiSecretEncrypted);
+    } catch {
+      runtimeAtlosSecret = "";
+    }
+  }
+
   let runtimeSmtpPass = "";
   if (cfg.smtpPasswordEncrypted) {
     try {
@@ -78,6 +95,21 @@ export function getDefaultSettings(): AdminSettings {
       process.env.FAMGATEWAY_BASE_URL ||
       "https://famgateway.in",
     famgatewayApiKey: runtimeFamKey || process.env.FAMGATEWAY_API_KEY || "",
+    atlosMerchantId:
+      cfg.atlosMerchantId || process.env.ATLOS_MERCHANT_ID || "",
+    atlosApiSecret: runtimeAtlosSecret || process.env.ATLOS_API_SECRET || "",
+    atlosApiBaseUrl: (
+      cfg.atlosApiBaseUrl ||
+      process.env.ATLOS_API_BASE_URL ||
+      "https://api.atlos.io/gateway/rest"
+    )
+      .trim()
+      .replace(/\/+$/, ""),
+    atlosWidgetUrl: (
+      cfg.atlosWidgetUrl ||
+      process.env.ATLOS_WIDGET_URL ||
+      "https://atlos.io/packages/app/atlos.js"
+    ).trim(),
     usdToInrRate:
       cfg.usdToInrRate || Number(process.env.USD_TO_INR_RATE) || 84.5,
     smtpHost: cfg.smtpHost || process.env.SMTP_HOST || "smtp.gmail.com",
@@ -127,6 +159,15 @@ export async function loadAdminSettings(db: Db | null): Promise<AdminSettings> {
     }
   }
 
+  let atlosApiSecret = defaults.atlosApiSecret;
+  if (doc.atlosApiSecretEncrypted) {
+    try {
+      atlosApiSecret = decryptSecretString(doc.atlosApiSecretEncrypted);
+    } catch {
+      atlosApiSecret = defaults.atlosApiSecret;
+    }
+  }
+
   let smtpPassword = defaults.smtpPassword;
   if (doc.smtpPasswordEncrypted) {
     try {
@@ -141,6 +182,12 @@ export async function loadAdminSettings(db: Db | null): Promise<AdminSettings> {
     mongodbDb: defaults.mongodbDb,
     famgatewayBaseUrl: doc.famgatewayBaseUrl || defaults.famgatewayBaseUrl,
     famgatewayApiKey,
+    atlosMerchantId: doc.atlosMerchantId ?? defaults.atlosMerchantId,
+    atlosApiSecret,
+    atlosApiBaseUrl: (doc.atlosApiBaseUrl || defaults.atlosApiBaseUrl)
+      .trim()
+      .replace(/\/+$/, ""),
+    atlosWidgetUrl: (doc.atlosWidgetUrl || defaults.atlosWidgetUrl).trim(),
     usdToInrRate:
       typeof doc.usdToInrRate === "number" && doc.usdToInrRate > 0
         ? doc.usdToInrRate
@@ -191,6 +238,25 @@ export async function saveAdminSettings(
       ? input.famgatewayApiKey.trim()
       : current.famgatewayApiKey;
 
+  const nextAtlosMerchantId =
+    input.atlosMerchantId !== undefined
+      ? input.atlosMerchantId.trim()
+      : current.atlosMerchantId;
+
+  const nextAtlosSecret =
+    input.atlosApiSecret !== undefined && input.atlosApiSecret.trim() !== ""
+      ? input.atlosApiSecret.trim()
+      : current.atlosApiSecret;
+
+  const nextAtlosApiBaseUrl =
+    (input.atlosApiBaseUrl ?? current.atlosApiBaseUrl)
+      .trim()
+      .replace(/\/+$/, "") || "https://api.atlos.io/gateway/rest";
+
+  const nextAtlosWidgetUrl =
+    (input.atlosWidgetUrl ?? current.atlosWidgetUrl).trim() ||
+    "https://atlos.io/packages/app/atlos.js";
+
   const nextSmtpPass =
     input.smtpPassword !== undefined && input.smtpPassword.trim() !== ""
       ? input.smtpPassword.trim()
@@ -235,6 +301,12 @@ export async function saveAdminSettings(
     famgatewayApiKeyEncrypted: nextFamKey
       ? encryptRuntimeSecret(nextFamKey)
       : null,
+    atlosMerchantId: nextAtlosMerchantId,
+    atlosApiSecretEncrypted: nextAtlosSecret
+      ? encryptRuntimeSecret(nextAtlosSecret)
+      : null,
+    atlosApiBaseUrl: nextAtlosApiBaseUrl,
+    atlosWidgetUrl: nextAtlosWidgetUrl,
     usdToInrRate: nextRate,
     smtpHost: nextSmtpHost,
     smtpPort: nextSmtpPort,
@@ -256,6 +328,12 @@ export async function saveAdminSettings(
       famgatewayApiKeyEncrypted: nextFamKey
         ? encryptSecretString(nextFamKey)
         : null,
+      atlosMerchantId: nextAtlosMerchantId,
+      atlosApiSecretEncrypted: nextAtlosSecret
+        ? encryptSecretString(nextAtlosSecret)
+        : null,
+      atlosApiBaseUrl: nextAtlosApiBaseUrl,
+      atlosWidgetUrl: nextAtlosWidgetUrl,
       usdToInrRate: nextRate,
       smtpHost: nextSmtpHost,
       smtpPort: nextSmtpPort,

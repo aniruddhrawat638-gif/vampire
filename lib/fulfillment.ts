@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { Db } from "mongodb";
 import {
   decryptSecretString,
@@ -16,6 +17,7 @@ import {
   sendDiscordStockAlert,
 } from "@/lib/discord";
 import { Product } from "@/lib/catalog";
+import { ensureSeedProducts } from "@/lib/db-seed";
 
 export interface StoredOrderDoc {
   id: string;
@@ -33,6 +35,11 @@ export interface StoredOrderDoc {
   totalUsd: number;
   amountInr: number;
   famgatewayOrderId?: string;
+  paymentMethod?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO" | "MANUAL";
+  atlosMerchantId?: string;
+  txId?: string;
+  approvalMode?: "AUTO" | "MANUAL";
+  approvedBy?: string;
   utr?: string;
   paidAt?: string;
   qrUrl?: string;
@@ -77,6 +84,100 @@ export function decryptOrderCredentials(
   }
 }
 
+export function isAuthorizedReceiptToken(
+  providedToken: string,
+  expectedToken?: string
+): boolean {
+  if (!providedToken || !expectedToken) return false;
+  const a = Buffer.from(providedToken, "utf8");
+  const b = Buffer.from(expectedToken, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function buildFulfilledOrderResponse(
+  order: StoredOrderDoc,
+  providedToken: string,
+  isAdminOperator = false
+) {
+  const authorized =
+    isAdminOperator || isAuthorizedReceiptToken(providedToken, order.receiptToken);
+  const credentials = authorized ? decryptOrderCredentials(order) : [];
+
+  return {
+    paid: true,
+    status: "SUCCESS",
+    orderId: order.id,
+    paymentMethod: order.paymentMethod || "FAMGATEWAY_UPI",
+    famgatewayOrderId: order.famgatewayOrderId,
+    txId: order.txId,
+    utr: order.utr,
+    approvalMode: order.approvalMode || "AUTO",
+    approvedBy: order.approvedBy,
+    emailSent: order.emailSent,
+    emailError: order.emailError,
+    discordNotified: order.discordNotified,
+    discordError: order.discordError,
+    dispatchedCount: order.dispatchedCount ?? credentials.length,
+    credentialsAuthorized: authorized,
+    credentials,
+    order: sanitizeOrderForClient(order),
+  };
+}
+
+export async function prepareCheckoutOrderItems(
+  db: Db,
+  items: { productId: string; quantity: number }[]
+): Promise<
+  | { ok: true; lineItems: StoredOrderDoc["items"]; totalUsd: number }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureSeedProducts(db);
+
+  const productsCol = db.collection<Product>("products");
+  const lineItems: StoredOrderDoc["items"] = [];
+  let totalUsd = 0;
+
+  for (const reqItem of items) {
+    const qty = Math.max(1, Math.floor(Number(reqItem.quantity) || 1));
+    const product = await productsCol.findOne(
+      { $or: [{ id: reqItem.productId }, { slug: reqItem.productId }] },
+      { projection: { _id: 0 } }
+    );
+    if (!product) {
+      return {
+        ok: false,
+        status: 404,
+        error: `Product ${reqItem.productId} not found in archive.`,
+      };
+    }
+    if (product.stock <= 0) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Out of stock: "${product.title}" is currently unavailable.`,
+      };
+    }
+    if (product.stock < qty) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Limited stock: only ${product.stock} unit(s) available for "${product.title}".`,
+      };
+    }
+    lineItems.push({
+      productId: product.id,
+      sku: product.sku,
+      title: product.title,
+      priceUsd: product.priceUsd,
+      quantity: qty,
+    });
+    totalUsd += product.priceUsd * qty;
+  }
+
+  return { ok: true, lineItems, totalUsd };
+}
+
 interface VaultDoc {
   productId: string;
   sku: string;
@@ -89,34 +190,44 @@ export async function fulfillVerifiedOrder(params: {
   db: Db;
   orderId: string;
   utr?: string;
+  txId?: string;
   paidAt?: string;
+  manualApprove?: { adminEmail: string };
 }): Promise<StoredOrderDoc | null> {
-  const { db, orderId, utr, paidAt } = params;
+  const { db, orderId, utr, txId, paidAt, manualApprove } = params;
   const ordersCol = db.collection<StoredOrderDoc>("orders");
 
   const staleLockIso = new Date(Date.now() - 30_000).toISOString();
+  const stateFilter = manualApprove
+    ? [
+        { fulfillmentState: "PENDING_FULFILLMENT" as const },
+        {
+          fulfillmentState: "FULFILLING" as const,
+          fulfillingStartedAt: { $lt: staleLockIso },
+        },
+        { fulfillmentState: { $exists: false } },
+      ]
+    : [
+        { fulfillmentState: "PENDING_FULFILLMENT" as const },
+        {
+          fulfillmentState: "FULFILLING" as const,
+          fulfillingStartedAt: { $lt: staleLockIso },
+        },
+      ];
 
   // Atomically claim fulfillment lock to prevent duplicate email / double credential removal
   const locked = await ordersCol.findOneAndUpdate(
     {
       $or: [{ id: orderId }, { famgatewayOrderId: orderId }],
-      $and: [
-        {
-          $or: [
-            { fulfillmentState: "PENDING_FULFILLMENT" },
-            {
-              fulfillmentState: "FULFILLING",
-              fulfillingStartedAt: { $lt: staleLockIso },
-            },
-          ],
-        },
-      ],
+      fulfillmentState: { $ne: "FULFILLED" },
+      $and: [{ $or: stateFilter }],
     },
     {
       $set: {
         fulfillmentState: "FULFILLING",
         fulfillingStartedAt: new Date().toISOString(),
-        utr: utr || undefined,
+        ...(utr ? { utr } : {}),
+        ...(txId ? { txId } : {}),
         paidAt: paidAt || new Date().toISOString(),
       },
     },
@@ -214,12 +325,18 @@ export async function fulfillVerifiedOrder(params: {
       .map((i) => `${i.title} ×${i.quantity}`)
       .join(", ");
 
+    const refCode = utr || txId || locked.txId || locked.utr;
     const emailResult = await sendCredentialDispatchEmail({
       settings,
       toEmail: locked.email,
       orderId: locked.id,
-      famgatewayOrderId: locked.famgatewayOrderId,
-      utr: utr || locked.utr,
+      famgatewayOrderId:
+        locked.paymentMethod === "ATLOS_CRYPTO"
+          ? "ATLOS CRYPTO"
+          : manualApprove
+            ? `MANUAL (${manualApprove.adminEmail})`
+            : locked.famgatewayOrderId,
+      utr: refCode,
       amountInr: locked.amountInr,
       amountUsd: locked.totalUsd,
       items: dispatchedForEmail,
@@ -229,8 +346,13 @@ export async function fulfillVerifiedOrder(params: {
       sendDiscordSalesAlert({
         settings,
         orderId: locked.id,
-        famgatewayOrderId: locked.famgatewayOrderId,
-        utr: utr || locked.utr,
+        famgatewayOrderId:
+          locked.paymentMethod === "ATLOS_CRYPTO"
+            ? "ATLOS Crypto"
+            : manualApprove
+              ? `Manual Approval (${manualApprove.adminEmail})`
+              : locked.famgatewayOrderId,
+        utr: refCode,
         buyerEmail: locked.email,
         amountInr: locked.amountInr,
         amountUsd: locked.totalUsd,
@@ -266,7 +388,10 @@ export async function fulfillVerifiedOrder(params: {
         $set: {
           status: finalStatus,
           fulfillmentState: "FULFILLED",
-          utr: utr || locked.utr,
+          utr: refCode,
+          ...(txId || locked.txId ? { txId: txId || locked.txId } : {}),
+          approvalMode: manualApprove ? "MANUAL" : "AUTO",
+          ...(manualApprove ? { approvedBy: manualApprove.adminEmail } : {}),
           paidAt: paidAt || locked.paidAt || new Date().toISOString(),
           emailSent: emailResult.sent,
           emailError: emailResult.error,

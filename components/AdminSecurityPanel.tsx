@@ -19,10 +19,6 @@ export function AdminSecurityPanel() {
   const [totpUri, setTotpUri] = useState("");
   const [totpVerifyCode, setTotpVerifyCode] = useState("");
   const [disablePassword, setDisablePassword] = useState("");
-
-  const [turnstileSiteKey, setTurnstileSiteKey] = useState("");
-  const [turnstileSecretKey, setTurnstileSecretKey] = useState("");
-  const [hasTurnstileSecret, setHasTurnstileSecret] = useState(false);
   const [portalSlug, setPortalSlug] = useState("");
 
   const [saving, setSaving] = useState(false);
@@ -40,16 +36,12 @@ export function AdminSecurityPanel() {
         const data = (await res.json()) as {
           email?: string;
           totpEnabled?: boolean;
-          turnstileSiteKey?: string;
-          hasTurnstileSecret?: boolean;
           portalSlug?: string;
         };
         if (!active) return;
         setEmail(data.email || "");
         setNewEmail(data.email || "");
         setTotpEnabled(Boolean(data.totpEnabled));
-        setTurnstileSiteKey(data.turnstileSiteKey || "");
-        setHasTurnstileSecret(Boolean(data.hasTurnstileSecret));
         setPortalSlug(data.portalSlug || "");
       } catch {
         // ignore
@@ -194,40 +186,6 @@ export function AdminSecurityPanel() {
     }
   };
 
-  const handleSaveTurnstile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setBanner(null);
-    try {
-      const res = await fetch("/api/auth/security", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "update-turnstile",
-          turnstileSiteKey,
-          turnstileSecretKey,
-        }),
-      });
-      const data = (await res.json()) as { saved?: boolean; error?: string };
-      if (!res.ok || !data.saved) {
-        setBanner({
-          type: "error",
-          text: data.error || "Failed to update Cloudflare Turnstile settings.",
-        });
-        return;
-      }
-      if (turnstileSecretKey.trim()) setHasTurnstileSecret(true);
-      if (!turnstileSiteKey.trim()) setHasTurnstileSecret(false);
-      setTurnstileSecretKey("");
-      setBanner({
-        type: "success",
-        text: "Cloudflare Turnstile bot protection settings saved.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleSavePortalSlug = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -292,7 +250,7 @@ export function AdminSecurityPanel() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* 1. Operator Email & Password Rotation */}
         <form
           onSubmit={(e) => void handleUpdateCredentials(e)}
@@ -470,67 +428,9 @@ export function AdminSecurityPanel() {
             </div>
           )}
         </section>
-
-        {/* 3. Cloudflare Turnstile Bot Protection */}
-        <form
-          onSubmit={(e) => void handleSaveTurnstile(e)}
-          className="border border-[#e5e5e3] bg-[#faf9f6] p-6 space-y-4"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-editorial text-2xl text-[#111111]">
-              Cloudflare Turnstile
-            </h2>
-            <span className="text-[8.5px] uppercase tracking-[0.16em] px-2 py-1 bg-white border border-[#dcdcd8] text-[#444444]">
-              {turnstileSiteKey && hasTurnstileSecret ? "ACTIVE" : "OPTIONAL"}
-            </span>
-          </div>
-
-          <p className="text-[11px] text-[#555555] leading-relaxed">
-            Enforce Cloudflare Turnstile human verification on Operator Sign In
-            to block credential-stuffing bots.
-          </p>
-
-          <div>
-            <label className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-1.5">
-              TURNSTILE SITE KEY
-            </label>
-            <input
-              type="text"
-              value={turnstileSiteKey}
-              onChange={(e) => setTurnstileSiteKey(e.target.value)}
-              placeholder="0x4AAAAAAA..."
-              className="w-full border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-[11px] focus:outline-none focus:border-[#111111]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-1.5">
-              TURNSTILE SECRET KEY (AES-256 ENCRYPTED)
-            </label>
-            <input
-              type="password"
-              value={turnstileSecretKey}
-              onChange={(e) => setTurnstileSecretKey(e.target.value)}
-              placeholder={
-                hasTurnstileSecret
-                  ? "Saved — leave blank to keep"
-                  : "0x4AAAAAAA..."
-              }
-              className="w-full border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-[11px] focus:outline-none focus:border-[#111111]"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full bg-[#111111] text-white py-3 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a] cursor-pointer"
-          >
-            SAVE BOT PROTECTION
-          </button>
-        </form>
       </div>
 
-      {/* 4. Secret Admin Portal URL Slug */}
+      {/* 3. Secret Admin Portal URL Slug */}
       <form
         onSubmit={(e) => void handleSavePortalSlug(e)}
         className="border border-[#e5e5e3] bg-[#faf9f6] p-6 flex flex-col md:flex-row md:items-end justify-between gap-4"

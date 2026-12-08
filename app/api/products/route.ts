@@ -50,6 +50,10 @@ export async function GET(req: NextRequest) {
         hasEncryptedVault: true,
       })),
       usdToInrRate: settings.usdToInrRate,
+      atlosEnabled: Boolean(settings.atlosMerchantId && settings.atlosApiSecret),
+      atlosMerchantId: settings.atlosMerchantId || "",
+      atlosWidgetUrl:
+        settings.atlosWidgetUrl || "https://atlos.io/packages/app/atlos.js",
       dbConnected: false,
       dbError: error,
     });
@@ -71,6 +75,10 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     products: docs,
     usdToInrRate: settings.usdToInrRate,
+    atlosEnabled: Boolean(settings.atlosMerchantId && settings.atlosApiSecret),
+    atlosMerchantId: settings.atlosMerchantId || "",
+    atlosWidgetUrl:
+      settings.atlosWidgetUrl || "https://atlos.io/packages/app/atlos.js",
     dbConnected: true,
     dbError: null,
   });
@@ -97,7 +105,7 @@ function normalizeUnits(
   list?: VaultCredentialUnit[],
   single?: VaultCredentials
 ): VaultCredentialUnit[] {
-  if (Array.isArray(list) && list.length > 0) {
+  if (Array.isArray(list)) {
     return list.map((u, idx) => ({
       id: u.id || `unit-${idx + 1}`,
       label: (u.label || `Unit #${String(idx + 1).padStart(2, "0")}`).trim(),
@@ -228,7 +236,7 @@ export async function POST(req: NextRequest) {
     gallery,
     featured: status === "published",
     isNewDrop: true,
-    stock: Math.max(1, availableCount),
+    stock: Math.max(0, availableCount),
     deliveryMethod:
       badge === "INSTANT DISPATCH"
         ? "Instant Automated Vault Dispatch"

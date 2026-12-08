@@ -3,9 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { loadAdminSettings } from "@/lib/settings";
 import { createFamGatewayOrder } from "@/lib/famgateway";
-import { StoredOrderDoc } from "@/lib/fulfillment";
-import { Product } from "@/lib/catalog";
-import { ensureSeedProducts } from "@/lib/db-seed";
+import {
+  prepareCheckoutOrderItems,
+  StoredOrderDoc,
+} from "@/lib/fulfillment";
 
 interface CreatePaymentBody {
   email: string;
@@ -47,52 +48,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  await ensureSeedProducts(db);
-
-  const productsCol = db.collection<Product>("products");
-  const lineItems: StoredOrderDoc["items"] = [];
-  let totalUsd = 0;
-
-  for (const reqItem of body.items) {
-    const qty = Math.max(1, Math.floor(Number(reqItem.quantity) || 1));
-    const product = await productsCol.findOne(
-      { $or: [{ id: reqItem.productId }, { slug: reqItem.productId }] },
-      { projection: { _id: 0 } }
+  const prepared = await prepareCheckoutOrderItems(db, body.items);
+  if (!prepared.ok) {
+    return NextResponse.json(
+      { error: prepared.error },
+      { status: prepared.status }
     );
-    if (!product) {
-      return NextResponse.json(
-        { error: `Product ${reqItem.productId} not found in archive.` },
-        { status: 404 }
-      );
-    }
-    if (product.stock <= 0) {
-      return NextResponse.json(
-        {
-          error: `Out of stock: "${product.title}" is currently unavailable.`,
-        },
-        { status: 409 }
-      );
-    }
-    if (product.stock < qty) {
-      return NextResponse.json(
-        {
-          error: `Limited stock: only ${product.stock} unit(s) available for "${product.title}".`,
-        },
-        { status: 409 }
-      );
-    }
-    lineItems.push({
-      productId: product.id,
-      sku: product.sku,
-      title: product.title,
-      priceUsd: product.priceUsd,
-      quantity: qty,
-    });
-    totalUsd += product.priceUsd * qty;
   }
+  const { lineItems, totalUsd } = prepared;
 
   const settings = await loadAdminSettings(db);
-  const amountInr = Math.max(1, Math.round(totalUsd * settings.usdToInrRate));
+  const amountInr = Number((totalUsd * settings.usdToInrRate).toFixed(2));
+  if (amountInr <= 0) {
+    return NextResponse.json(
+      { error: "Order total is ₹0.00. UPI payment requires a payable amount greater than ₹0." },
+      { status: 400 }
+    );
+  }
 
   const orderId = `VM-2026-${Math.floor(1000 + Math.random() * 9000)}`;
   const receiptToken = crypto.randomBytes(24).toString("hex");
@@ -136,6 +108,7 @@ export async function POST(req: NextRequest) {
     items: lineItems,
     totalUsd,
     amountInr,
+    paymentMethod: "FAMGATEWAY_UPI",
     famgatewayOrderId: fgOrder.orderId,
     qrUrl: fgOrder.qrUrl,
     checkoutUrl: fgOrder.checkoutUrl,

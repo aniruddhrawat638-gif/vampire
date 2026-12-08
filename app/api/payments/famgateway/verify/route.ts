@@ -1,4 +1,3 @@
-import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { connection } from "next/server";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
@@ -6,48 +5,11 @@ import { getAuthenticatedOperator } from "@/lib/admin-auth";
 import { loadAdminSettings } from "@/lib/settings";
 import { checkFamGatewayStatus } from "@/lib/famgateway";
 import {
-  decryptOrderCredentials,
+  buildFulfilledOrderResponse,
   fulfillVerifiedOrder,
   sanitizeOrderForClient,
   StoredOrderDoc,
 } from "@/lib/fulfillment";
-
-function isAuthorizedReceiptToken(
-  providedToken: string,
-  expectedToken?: string
-): boolean {
-  if (!providedToken || !expectedToken) return false;
-  const a = Buffer.from(providedToken, "utf8");
-  const b = Buffer.from(expectedToken, "utf8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
-
-function buildFulfilledResponse(
-  order: StoredOrderDoc,
-  providedToken: string,
-  isAdminOperator = false
-) {
-  const authorized =
-    isAdminOperator || isAuthorizedReceiptToken(providedToken, order.receiptToken);
-  const credentials = authorized ? decryptOrderCredentials(order) : [];
-
-  return {
-    paid: true,
-    status: "SUCCESS",
-    orderId: order.id,
-    famgatewayOrderId: order.famgatewayOrderId,
-    utr: order.utr,
-    emailSent: order.emailSent,
-    emailError: order.emailError,
-    discordNotified: order.discordNotified,
-    discordError: order.discordError,
-    dispatchedCount: order.dispatchedCount ?? credentials.length,
-    credentialsAuthorized: authorized,
-    credentials,
-    order: sanitizeOrderForClient(order),
-  };
-}
 
 export async function GET(req: NextRequest) {
   await connection();
@@ -84,7 +46,7 @@ export async function GET(req: NextRequest) {
   if (order.fulfillmentState === "FULFILLED") {
     const adminAuth = token ? null : await getAuthenticatedOperator();
     return NextResponse.json(
-      buildFulfilledResponse(order, token, Boolean(adminAuth))
+      buildFulfilledOrderResponse(order, token, Boolean(adminAuth))
     );
   }
 
@@ -133,7 +95,7 @@ export async function GET(req: NextRequest) {
       if (fulfilled) {
         const adminAuth = token ? null : await getAuthenticatedOperator();
         return NextResponse.json(
-          buildFulfilledResponse(fulfilled, token, Boolean(adminAuth))
+          buildFulfilledOrderResponse(fulfilled, token, Boolean(adminAuth))
         );
       }
     }

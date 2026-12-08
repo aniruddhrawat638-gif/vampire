@@ -381,3 +381,72 @@ export async function checkFamGatewayStatus(params: {
 
   throw new Error(lastError);
 }
+
+export async function testFamGatewayConnection(params: {
+  baseUrl?: string;
+  apiKey: string;
+}): Promise<{ ok: boolean; message?: string; error?: string }> {
+  const apiKey = (params.apiKey || "").trim();
+  const baseUrl = (params.baseUrl || "https://famgateway.in").replace(/\/+$/, "");
+
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: "FamGateway API Key is not configured.",
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `${baseUrl}/api/verify-order.php?order_id=fg_test_probe_000`,
+      {
+        method: "GET",
+        headers: {
+          "X-Api-Key": apiKey,
+          Authorization: `Bearer ${apiKey}`,
+        },
+        cache: "no-store",
+      }
+    );
+
+    const json = (await res.json().catch(() => ({}))) as {
+      status?: string;
+      message?: string;
+      error?: string;
+    };
+
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        error:
+          json.message ||
+          json.error ||
+          `FamGateway rejected API key (HTTP ${res.status}).`,
+      };
+    }
+
+    // FamGateway returns 404 {"status":"not_found"} when the API key IS valid
+    if (res.status === 404 || res.ok) {
+      return {
+        ok: true,
+        message: `Connected to FamGateway (${baseUrl}) — API key authenticated & verify-order.php reachable.`,
+      };
+    }
+
+    return {
+      ok: false,
+      error:
+        json.message ||
+        json.error ||
+        `FamGateway returned HTTP ${res.status}.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to reach FamGateway verify endpoint.",
+    };
+  }
+}

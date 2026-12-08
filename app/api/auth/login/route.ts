@@ -3,7 +3,6 @@ import { connection } from "next/server";
 import {
   ADMIN_SESSION_COOKIE,
   ensureOperatorSeed,
-  getTurnstileConfig,
   saveOperatorUpdate,
   signSessionToken,
   verifyPassword,
@@ -11,19 +10,12 @@ import {
 import { decryptSecretString } from "@/lib/crypto";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { verifyTotpCode } from "@/lib/totp";
-import { verifyTurnstileToken } from "@/lib/turnstile";
 
 const COMMON_LOGIN_ERROR = "Invalid operator credentials or verification failed.";
 
 export async function GET() {
   await connection();
-  const { db } = await getDatabaseIfAvailable();
-  const turnstile = await getTurnstileConfig(db);
-
-  return NextResponse.json({
-    turnstileSiteKey: turnstile.siteKey,
-    turnstileEnabled: Boolean(turnstile.siteKey && turnstile.secretKey),
-  });
+  return NextResponse.json({ ok: true });
 }
 
 export async function POST(req: NextRequest) {
@@ -34,7 +26,6 @@ export async function POST(req: NextRequest) {
     password?: string;
     totpCode?: string;
     trustTerminal?: boolean;
-    turnstileToken?: string;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -46,7 +37,6 @@ export async function POST(req: NextRequest) {
   const password = body.password || "";
   const totpCode = (body.totpCode || "").trim();
   const trustTerminal = Boolean(body.trustTerminal);
-  const turnstileToken = body.turnstileToken || "";
 
   const op = await ensureOperatorSeed(db);
 
@@ -55,24 +45,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: COMMON_LOGIN_ERROR }, { status: 401 });
   }
 
-  // 1. Verify Cloudflare Turnstile bot protection if configured
-  const turnstile = await getTurnstileConfig(db);
-  if (turnstile.siteKey && turnstile.secretKey) {
-    const clientIp =
-      req.headers.get("cf-connecting-ip") ||
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      null;
-    const cfCheck = await verifyTurnstileToken({
-      token: turnstileToken,
-      secretKey: turnstile.secretKey,
-      remoteIp: clientIp,
-    });
-    if (!cfCheck.ok) {
-      return NextResponse.json({ error: COMMON_LOGIN_ERROR }, { status: 401 });
-    }
-  }
-
-  // 2. Verify operator email + scrypt password hash in constant time
+  // 1. Verify operator email + scrypt password hash in constant time
   const emailMatches = email.length > 0 && email === op.email.toLowerCase();
   const passwordMatches =
     password.length > 0 &&

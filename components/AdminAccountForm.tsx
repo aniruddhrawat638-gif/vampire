@@ -6,7 +6,6 @@ import Image from "next/image";
 import {
   BadgeType,
   Category,
-  getMinPriceUsd,
   Product,
   RegionType,
   resolveProductPriceUsd,
@@ -98,13 +97,16 @@ export function AdminAccountForm({
   );
   const [priceUsd, setPriceUsd] = useState(() => {
     if (!existingProduct) return "680.00";
+    if (existingProduct.priceUsd === 0) return "0";
     return existingProduct.priceUsd < 1
       ? existingProduct.priceUsd.toFixed(4)
       : existingProduct.priceUsd.toFixed(2);
   });
   const [priceInr, setPriceInr] = useState(() => {
     const baseUsd = existingProduct ? existingProduct.priceUsd : 680;
-    return String(Math.max(1, Math.round(baseUsd * usdToInrRate)));
+    const rawInr = baseUsd * usdToInrRate;
+    if (rawInr === 0) return "0";
+    return rawInr < 1 ? rawInr.toFixed(2) : String(Math.round(rawInr));
   });
   const [activePriceInput, setActivePriceInput] = useState<"usd" | "inr">("usd");
   const [badge, setBadge] = useState<BadgeType>(
@@ -180,7 +182,7 @@ export function AdminAccountForm({
           };
         };
         if (!active) return;
-        if (Array.isArray(data.units) && data.units.length > 0) {
+        if (Array.isArray(data.units)) {
           setCredentialUnits(data.units);
         } else if (data.decrypted) {
           setCredentialUnits([
@@ -280,9 +282,11 @@ export function AdminAccountForm({
   };
 
   const removeCredentialUnit = (unitId: string) => {
-    setCredentialUnits((prev) =>
-      prev.length <= 1 ? prev : prev.filter((u) => u.id !== unitId)
-    );
+    setCredentialUnits((prev) => prev.filter((u) => u.id !== unitId));
+  };
+
+  const clearAllCredentialUnits = () => {
+    setCredentialUnits([]);
   };
 
   const toggleUnitPassword = (unitId: string) => {
@@ -309,12 +313,11 @@ export function AdminAccountForm({
     const cleanedGallery = gallerySlots.map((u) => u.trim()).filter(Boolean);
     const primaryImage = cleanedGallery[0] || "/images/division-gaming.jpg";
 
-    const minUsd = getMinPriceUsd(usdToInrRate);
     const parsedInr = Number(priceInr);
     const parsedUsd = Number(priceUsd);
     const resolvedPriceInr =
-      activePriceInput === "inr" && Number.isFinite(parsedInr) && parsedInr > 0
-        ? Math.max(1, Math.round(parsedInr))
+      activePriceInput === "inr" && Number.isFinite(parsedInr) && parsedInr >= 0
+        ? parsedInr
         : undefined;
     const resolvedPriceUsd = resolveProductPriceUsd({
       priceUsd: parsedUsd,
@@ -324,12 +327,12 @@ export function AdminAccountForm({
     });
 
     if (
-      (activePriceInput === "inr" && (!Number.isFinite(parsedInr) || parsedInr < 1)) ||
-      (activePriceInput === "usd" && (!Number.isFinite(parsedUsd) || parsedUsd < minUsd))
+      (activePriceInput === "inr" && (!Number.isFinite(parsedInr) || parsedInr < 0)) ||
+      (activePriceInput === "usd" && (!Number.isFinite(parsedUsd) || parsedUsd < 0))
     ) {
       setResultBanner({
         type: "error",
-        message: `Minimum product price is ₹1 INR ($${minUsd.toFixed(4)} USD).`,
+        message: "Price cannot be negative.",
       });
       setSubmitting(false);
       return;
@@ -651,25 +654,25 @@ export function AdminAccountForm({
                       htmlFor="account-price-inr"
                       className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666]"
                     >
-                      PRICE (INR &#8377; · MIN &#8377;1)
+                      PRICE (INR &#8377;)
                     </label>
                     <button
                       type="button"
                       onClick={() => {
                         setActivePriceInput("inr");
-                        setPriceInr("1");
-                        setPriceUsd((1 / usdToInrRate).toFixed(4));
+                        setPriceInr("0");
+                        setPriceUsd("0");
                       }}
-                      className="text-[8.5px] uppercase tracking-[0.14em] text-[#932828] hover:text-[#111111] underline underline-offset-2 cursor-pointer"
+                      className="text-[8.5px] uppercase tracking-[0.14em] text-[#666666] hover:text-[#111111] underline underline-offset-2 cursor-pointer"
                     >
-                      Set Min &#8377;1
+                      Set &#8377;0
                     </button>
                   </div>
                   <input
                     id="account-price-inr"
                     type="number"
-                    step="1"
-                    min={1}
+                    step="any"
+                    min={0}
                     required
                     value={priceInr}
                     onChange={(e) => {
@@ -677,8 +680,8 @@ export function AdminAccountForm({
                       setActivePriceInput("inr");
                       setPriceInr(val);
                       const num = Number(val);
-                      if (Number.isFinite(num) && num > 0) {
-                        setPriceUsd((num / usdToInrRate).toFixed(4));
+                      if (Number.isFinite(num) && num >= 0) {
+                        setPriceUsd(num === 0 ? "0" : (num / usdToInrRate).toFixed(4));
                       }
                     }}
                     className="w-full border border-[#dcdcd8] bg-white px-3.5 py-2.5 font-mono text-xs text-[#111111] focus:outline-none focus:border-[#111111]"
@@ -695,8 +698,8 @@ export function AdminAccountForm({
                   <input
                     id="account-price"
                     type="number"
-                    step="0.0001"
-                    min={getMinPriceUsd(usdToInrRate)}
+                    step="any"
+                    min={0}
                     required
                     value={priceUsd}
                     onChange={(e) => {
@@ -704,9 +707,14 @@ export function AdminAccountForm({
                       setActivePriceInput("usd");
                       setPriceUsd(val);
                       const num = Number(val);
-                      if (Number.isFinite(num) && num > 0) {
+                      if (Number.isFinite(num) && num >= 0) {
+                        const rawInr = num * usdToInrRate;
                         setPriceInr(
-                          String(Math.max(1, Math.round(num * usdToInrRate)))
+                          num === 0
+                            ? "0"
+                            : rawInr < 1
+                              ? rawInr.toFixed(2)
+                              : String(Math.round(rawInr))
                         );
                       }
                     }}
@@ -718,12 +726,11 @@ export function AdminAccountForm({
                 FamGateway UPI Checkout:{" "}
                 <strong className="text-[#111111] font-mono">
                   &#8377;
-                  {Math.max(
-                    1,
-                    Math.round((Number(priceInr) || 1))
-                  ).toLocaleString("en-IN")}
+                  {Math.max(0, Number(priceInr) || 0).toLocaleString("en-IN", {
+                    maximumFractionDigits: 2,
+                  })}
                 </strong>{" "}
-                (Minimum &#8377;1 supported · Rate: $1 = &#8377;{usdToInrRate})
+                (No minimum price · Rate: $1 = &#8377;{usdToInrRate})
               </p>
             </div>
 
@@ -881,7 +888,7 @@ export function AdminAccountForm({
             </p>
 
             {mode === "edit" && (
-              <div className="border border-[#dcdcd8] bg-white p-3 flex items-center justify-between gap-3">
+              <div className="border border-[#dcdcd8] bg-white p-3 flex flex-wrap items-center justify-between gap-3">
                 <label className="flex items-center gap-2.5 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -893,16 +900,38 @@ export function AdminAccountForm({
                     Re-encrypt &amp; update credential units in MongoDB vault
                   </span>
                 </label>
-                {loadingCredentials && (
-                  <span className="font-mono text-[9.5px] text-[#777777]">
-                    DECRYPTING...
-                  </span>
-                )}
+                <div className="flex items-center gap-3">
+                  {loadingCredentials && (
+                    <span className="font-mono text-[9.5px] text-[#777777]">
+                      DECRYPTING...
+                    </span>
+                  )}
+                  {credentialUnits.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={!rotateCredentials}
+                      onClick={clearAllCredentialUnits}
+                      className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[#932828] hover:underline disabled:opacity-40 cursor-pointer"
+                    >
+                      DELETE ALL STOCK CREDENTIALS
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
             {/* Dynamic List of Credential Units */}
             <div className="space-y-4">
+              {credentialUnits.length === 0 ? (
+                <div className="border border-dashed border-[#dcdcd8] bg-white p-5 text-center space-y-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#932828]">
+                    OUT OF STOCK (0 CREDENTIAL UNITS)
+                  </p>
+                  <p className="text-xs text-[#666666]">
+                    Saving with 0 units clears all vault credentials and marks this product OUT OF STOCK on the storefront.
+                  </p>
+                </div>
+              ) : null}
               {credentialUnits.map((unit, idx) => {
                 const isDisabled = mode === "edit" && !rotateCredentials;
                 const isPassVisible = Boolean(visiblePasswords[unit.id]);
@@ -940,16 +969,14 @@ export function AdminAccountForm({
                         </select>
                       </div>
 
-                      {credentialUnits.length > 1 && (
-                        <button
-                          type="button"
-                          disabled={isDisabled}
-                          onClick={() => removeCredentialUnit(unit.id)}
-                          className="text-[9.5px] uppercase tracking-[0.16em] text-[#932828] hover:underline disabled:opacity-40 cursor-pointer"
-                        >
-                          REMOVE UNIT
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={() => removeCredentialUnit(unit.id)}
+                        className="text-[9.5px] uppercase tracking-[0.16em] text-[#932828] hover:underline disabled:opacity-40 cursor-pointer"
+                      >
+                        DELETE CREDENTIAL
+                      </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

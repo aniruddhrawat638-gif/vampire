@@ -62,9 +62,8 @@ export const CURRENCY_CONFIG: Record<
   INR: { symbol: "₹", rate: 84.5, label: "EN | INR" },
 };
 
-export function getMinPriceUsd(inrRate = CURRENCY_CONFIG.INR.rate): number {
-  const safeRate = inrRate > 0 ? inrRate : CURRENCY_CONFIG.INR.rate;
-  return Number((1 / safeRate).toFixed(6));
+export function getMinPriceUsd(): number {
+  return 0;
 }
 
 export function resolveProductPriceUsd(params: {
@@ -75,23 +74,23 @@ export function resolveProductPriceUsd(params: {
 }): number {
   const safeRate =
     params.usdToInrRate > 0 ? params.usdToInrRate : CURRENCY_CONFIG.INR.rate;
-  const minUsd = getMinPriceUsd(safeRate);
 
   if (
     typeof params.priceInr === "number" &&
     Number.isFinite(params.priceInr) &&
-    params.priceInr > 0
+    params.priceInr >= 0
   ) {
-    const clampedInr = Math.max(1, Math.round(params.priceInr));
-    return Number((clampedInr / safeRate).toFixed(6));
+    return params.priceInr === 0
+      ? 0
+      : Number((params.priceInr / safeRate).toFixed(6));
   }
 
   const rawUsd = Number(params.priceUsd);
-  if (Number.isFinite(rawUsd) && rawUsd > 0) {
-    return Math.max(minUsd, Number(rawUsd.toFixed(6)));
+  if (Number.isFinite(rawUsd) && rawUsd >= 0) {
+    return rawUsd === 0 ? 0 : Number(rawUsd.toFixed(6));
   }
 
-  return Math.max(minUsd, params.fallbackUsd);
+  return Math.max(0, params.fallbackUsd);
 }
 
 export function formatPrice(
@@ -103,18 +102,20 @@ export function formatPrice(
   const cfg = CURRENCY_CONFIG[currency];
   const rate =
     currency === "INR" && inrRate && inrRate > 0 ? inrRate : cfg.rate;
-  const raw = priceUsd * rate;
+  const raw = Math.max(0, priceUsd * rate);
 
-  if (currency === "INR") {
-    const converted = raw > 0 ? Math.max(1, Math.round(raw)) : 0;
-    return `${cfg.symbol}${converted.toLocaleString("en-US")}`;
+  if (raw === 0) {
+    return withDecimals
+      ? `${cfg.symbol}0.00`
+      : `${cfg.symbol}0`;
   }
 
-  if (withDecimals || (raw > 0 && raw < 1)) {
-    const converted = raw > 0 ? Math.max(0.01, Number(raw.toFixed(2))) : 0;
+  if (withDecimals || raw < 1) {
+    const converted =
+      raw < 0.01 ? Number(raw.toFixed(4)) : Number(raw.toFixed(2));
     return `${cfg.symbol}${converted.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: raw < 0.01 ? 2 : 2,
+      maximumFractionDigits: raw < 0.01 ? 4 : 2,
     })}`;
   }
 

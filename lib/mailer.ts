@@ -163,6 +163,27 @@ export async function sendTestSmtpEmail(
   }
 }
 
+export async function verifySmtpConnection(
+  settings: AdminSettings
+): Promise<{ ok: boolean; error?: string }> {
+  if (!settings.smtpEmail || !settings.smtpPassword) {
+    return {
+      ok: false,
+      error: "SMTP sender email or password is not configured.",
+    };
+  }
+  try {
+    const transporter = createSmtpTransport(settings);
+    await transporter.verify();
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "SMTP authentication failed.",
+    };
+  }
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")

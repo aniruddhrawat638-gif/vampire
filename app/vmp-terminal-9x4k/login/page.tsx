@@ -6,7 +6,6 @@ import {
   ensureOperatorSeed,
   getAdminPortalSlug,
   getAuthenticatedOperator,
-  getTurnstileConfig,
 } from "@/lib/admin-auth";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { OperatorLoginView } from "@/components/OperatorLoginView";
@@ -23,14 +22,11 @@ async function LoginLoader() {
   }
 
   const { db } = await getDatabaseIfAvailable();
-  const turnstile = await getTurnstileConfig(db);
   const op = await ensureOperatorSeed(db);
 
   return (
     <OperatorLoginView
       portalBasePath={portalBasePath}
-      turnstileSiteKey={turnstile.siteKey}
-      turnstileEnabled={Boolean(turnstile.siteKey && turnstile.secretKey)}
       totpRequired={Boolean(op.totpEnabled)}
     />
   );

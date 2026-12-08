@@ -4,7 +4,6 @@ import {
   ADMIN_SESSION_COOKIE,
   getAdminPortalSlug,
   getAuthenticatedOperator,
-  getTurnstileConfig,
   hashPassword,
   saveOperatorUpdate,
   signSessionToken,
@@ -21,13 +20,9 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const turnstile = await getTurnstileConfig(auth.db);
-
   return NextResponse.json({
     email: auth.operator.email,
     totpEnabled: auth.operator.totpEnabled,
-    turnstileSiteKey: turnstile.siteKey,
-    hasTurnstileSecret: Boolean(turnstile.secretKey),
     portalSlug: getAdminPortalSlug(),
   });
 }
@@ -46,15 +41,12 @@ export async function PUT(req: NextRequest) {
       | "generate-totp"
       | "enable-totp"
       | "disable-totp"
-      | "update-turnstile"
       | "update-portal-slug";
     currentPassword?: string;
     newEmail?: string;
     newPassword?: string;
     totpSecret?: string;
     totpCode?: string;
-    turnstileSiteKey?: string;
-    turnstileSecretKey?: string;
     portalSlug?: string;
   };
   try {
@@ -189,24 +181,6 @@ export async function PUT(req: NextRequest) {
       totpSecretPlain: null,
     });
     return NextResponse.json({ saved: true, totpEnabled: false });
-  }
-
-  if (body.action === "update-turnstile") {
-    const siteKey = (body.turnstileSiteKey || "").trim();
-    const secretKey = (body.turnstileSecretKey || "").trim();
-    await saveOperatorUpdate({
-      db,
-      updates: {
-        turnstileSiteKey: siteKey,
-        ...(secretKey
-          ? { turnstileSecretKeyEncrypted: encryptSecretString(secretKey) }
-          : !siteKey
-            ? { turnstileSecretKeyEncrypted: null }
-            : {}),
-      },
-      turnstileSecretPlain: secretKey || (!siteKey ? "" : undefined),
-    });
-    return NextResponse.json({ saved: true, turnstileSiteKey: siteKey });
   }
 
   if (body.action === "update-portal-slug") {

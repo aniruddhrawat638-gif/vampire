@@ -75,6 +75,8 @@ export function AdminConsoleView({
     "ALL" | "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED"
   >("ALL");
   const [verifyingOrderId, setVerifyingOrderId] = useState<string | null>(null);
+  const [approvingOrderId, setApprovingOrderId] = useState<string | null>(null);
+  const [orderRefInputs, setOrderRefInputs] = useState<Record<string, string>>({});
   const [syncingPending, setSyncingPending] = useState(false);
   const [ledgerNotice, setLedgerNotice] = useState<string | null>(null);
   const [inspectProduct, setInspectProduct] = useState<Product | null>(null);
@@ -84,6 +86,7 @@ export function AdminConsoleView({
   >(null);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [vaultLoading, setVaultLoading] = useState(false);
+  const [deletingUnitId, setDeletingUnitId] = useState<string | null>(null);
 
   useEffect(() => {
     void loadAdminData();
@@ -95,43 +98,59 @@ export function AdminConsoleView({
     router.refresh();
   };
 
-  const handleVerifyLedgerOrder = async (orderId: string) => {
-    setVerifyingOrderId(orderId);
+  const handleOrderAction = async (
+    orderId: string,
+    action: "verify" | "approve"
+  ) => {
+    if (action === "approve") {
+      setApprovingOrderId(orderId);
+    } else {
+      setVerifyingOrderId(orderId);
+    }
     setLedgerNotice(null);
     try {
+      const txId = orderRefInputs[orderId]?.trim() || undefined;
       const res = await fetch(
-        `/api/payments/famgateway/verify?orderId=${encodeURIComponent(orderId)}&forceCheck=1`,
-        { cache: "no-store" }
+        `/api/orders/${encodeURIComponent(orderId)}/action`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, txId }),
+        }
       );
       const data = (await res.json()) as {
         paid?: boolean;
+        approvedManually?: boolean;
         status?: string;
         expired?: boolean;
         emailSent?: boolean;
         emailError?: string;
-        verifyWarning?: string;
+        discordNotified?: boolean;
         error?: string;
       };
-      if (data.paid) {
+      if (!res.ok) {
+        setLedgerNotice(data.error || `Failed to ${action} order ${orderId}.`);
+      } else if (data.paid || data.approvedManually) {
         setLedgerNotice(
-          `Order ${orderId} verified & fulfilled (Email: ${
-            data.emailSent ? "Sent" : data.emailError || "Failed"
-          }).`
+          `Order ${orderId} ${
+            data.approvedManually ? "manually approved" : "verified"
+          } & fulfilled (Email: ${
+            data.emailSent ? "Sent" : data.emailError || "Pending"
+          } · Discord: ${data.discordNotified ? "Sent" : "Skipped"}).`
         );
       } else if (data.expired || data.status === "EXPIRED") {
-        setLedgerNotice(`Order ${orderId} marked EXPIRED on FamGateway.`);
+        setLedgerNotice(`Order ${orderId} marked EXPIRED.`);
       } else {
         setLedgerNotice(
-          data.verifyWarning ||
-            data.error ||
-            `Order ${orderId} is still ${data.status || "PENDING"}.`
+          `Order ${orderId} status checked: ${data.status || "PENDING"}.`
         );
       }
       await loadAdminData();
     } catch {
-      setLedgerNotice(`Failed to verify order ${orderId}.`);
+      setLedgerNotice(`Failed to ${action} order ${orderId}.`);
     } finally {
       setVerifyingOrderId(null);
+      setApprovingOrderId(null);
     }
   };
 
@@ -146,8 +165,12 @@ export function AdminConsoleView({
     for (const ord of pendingList) {
       try {
         const res = await fetch(
-          `/api/payments/famgateway/verify?orderId=${encodeURIComponent(ord.id)}&forceCheck=1`,
-          { cache: "no-store" }
+          `/api/orders/${encodeURIComponent(ord.id)}/action`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "verify" }),
+          }
         );
         const data = (await res.json()) as {
           paid?: boolean;
@@ -226,8 +249,11 @@ export function AdminConsoleView({
       };
       if (!res.ok) {
         setVaultError(data.error || "Failed to decrypt vault payload.");
-      } else if (Array.isArray(data.units) && data.units.length > 0) {
+      } else if (Array.isArray(data.units)) {
         setDecryptedUnits(data.units);
+        setVaultMeta((prev) =>
+          prev ? { ...prev, unitCount: data.units?.length ?? 0 } : prev
+        );
       } else if (data.decrypted) {
         setDecryptedUnits([
           {
@@ -244,6 +270,49 @@ export function AdminConsoleView({
       setVaultError("Network error during decryption.");
     } finally {
       setVaultLoading(false);
+    }
+  };
+
+  const handleDeleteVaultUnits = async (opts: {
+    unitId?: string;
+    clearAll?: boolean;
+  }) => {
+    if (!inspectProduct) return;
+    setDeletingUnitId(opts.clearAll ? "ALL" : opts.unitId || "ALL");
+    setVaultError(null);
+    try {
+      const params = new URLSearchParams();
+      if (opts.clearAll) params.set("clearAll", "1");
+      else if (opts.unitId) params.set("unitId", opts.unitId);
+
+      const res = await fetch(
+        `/api/products/${encodeURIComponent(inspectProduct.id)}/credentials?${params.toString()}`,
+        { method: "DELETE" }
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        units?: DecryptedVaultUnit[];
+        unitCount?: number;
+        remainingStock?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setVaultError(data.error || "Failed to delete vault credentials.");
+        return;
+      }
+      const nextUnits = Array.isArray(data.units) ? data.units : [];
+      setDecryptedUnits((prev) => (prev !== null ? nextUnits : null));
+      setVaultMeta((prev) =>
+        prev ? { ...prev, unitCount: nextUnits.length } : prev
+      );
+      setInspectProduct((prev) =>
+        prev ? { ...prev, stock: data.remainingStock ?? 0 } : prev
+      );
+      await loadAdminData();
+    } catch {
+      setVaultError("Network error while deleting vault credentials.");
+    } finally {
+      setDeletingUnitId(null);
     }
   };
 
@@ -593,6 +662,16 @@ export function AdminConsoleView({
                         >
                           {ord.status}
                         </span>
+                        <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 border border-[#dcdcd8] text-[#444444]">
+                          {ord.paymentMethod === "ATLOS_CRYPTO"
+                            ? "ATLOS CRYPTO"
+                            : "FAMGATEWAY UPI"}
+                        </span>
+                        {ord.approvalMode === "MANUAL" && (
+                          <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 bg-[#f2f1ed] border border-[#111111]/30 text-[#111111]">
+                            MANUAL APPROVED
+                          </span>
+                        )}
                         {ord.emailSent && (
                           <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 border border-[#dcdcd8] text-[#444444]">
                             EMAIL SENT
@@ -617,8 +696,14 @@ export function AdminConsoleView({
                       <p className="font-mono text-[10px] text-[#888888] mt-1">
                         {ord.email} &middot; {ord.date}
                         {ord.famgatewayOrderId ? ` · FG: ${ord.famgatewayOrderId}` : ""}
-                        {ord.utr ? ` · UTR: ${ord.utr}` : ""}
+                        {ord.txId ? ` · TxID: ${ord.txId}` : ""}
+                        {ord.utr && ord.utr !== ord.txId ? ` · Ref: ${ord.utr}` : ""}
                       </p>
+                      {ord.approvedBy && (
+                        <p className="font-mono text-[10px] text-[#555555] mt-0.5">
+                          Approved by: {ord.approvedBy}
+                        </p>
+                      )}
                       {ord.emailError && (
                         <p className="font-mono text-[10px] text-[#932828] mt-1">
                           SMTP Note: {ord.emailError}
@@ -636,17 +721,52 @@ export function AdminConsoleView({
                           </div>
                         )}
                       </div>
-                      {ord.status === "PAYMENT PENDING" && (
-                        <button
-                          type="button"
-                          disabled={verifyingOrderId === ord.id || syncingPending}
-                          onClick={() => void handleVerifyLedgerOrder(ord.id)}
-                          className="border border-[#111111] bg-white px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#111111] hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
-                        >
-                          {verifyingOrderId === ord.id
-                            ? "VERIFYING..."
-                            : "VERIFY & FULFILL"}
-                        </button>
+                      {(ord.status === "PAYMENT PENDING" ||
+                        ord.status === "EXPIRED") && (
+                        <div className="flex flex-col items-end gap-2">
+                          <input
+                            type="text"
+                            value={orderRefInputs[ord.id] ?? ord.txId ?? ""}
+                            onChange={(e) =>
+                              setOrderRefInputs((prev) => ({
+                                ...prev,
+                                [ord.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Optional TxID / UTR..."
+                            className="w-48 border border-[#dcdcd8] bg-white px-2.5 py-1 font-mono text-[10px] text-[#111111] focus:outline-none focus:border-[#111111]"
+                          />
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={
+                                verifyingOrderId === ord.id ||
+                                approvingOrderId === ord.id ||
+                                syncingPending
+                              }
+                              onClick={() => void handleOrderAction(ord.id, "verify")}
+                              className="border border-[#111111] bg-white px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#111111] hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              {verifyingOrderId === ord.id
+                                ? "VERIFYING..."
+                                : "VERIFY PAYMENT"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={
+                                verifyingOrderId === ord.id ||
+                                approvingOrderId === ord.id ||
+                                syncingPending
+                              }
+                              onClick={() => void handleOrderAction(ord.id, "approve")}
+                              className="bg-[#111111] text-white px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.16em] hover:bg-[#932828] disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              {approvingOrderId === ord.id
+                                ? "APPROVING..."
+                                : "APPROVE MANUALLY"}
+                            </button>
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -723,67 +843,110 @@ export function AdminConsoleView({
                     </p>
                   </div>
 
-                  {!decryptedUnits && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDecryptVault()}
-                      disabled={vaultLoading}
-                      className="mt-2 bg-[#111111] text-white px-5 py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a] cursor-pointer"
-                    >
-                      DECRYPT ALL UNITS ({vaultMeta.unitCount ?? 1})
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                    {!decryptedUnits && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDecryptVault()}
+                        disabled={vaultLoading || Boolean(deletingUnitId)}
+                        className="bg-[#111111] text-white px-5 py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a] cursor-pointer"
+                      >
+                        DECRYPT ALL UNITS ({vaultMeta.unitCount ?? 1})
+                      </button>
+                    )}
+                    {(vaultMeta.unitCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        disabled={vaultLoading || Boolean(deletingUnitId)}
+                        onClick={() =>
+                          void handleDeleteVaultUnits({ clearAll: true })
+                        }
+                        className="border border-[#932828] bg-white text-[#932828] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#932828] hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {deletingUnitId === "ALL"
+                          ? "CLEARING STOCK..."
+                          : "DELETE ALL STOCK CREDENTIALS"}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
               {decryptedUnits && (
                 <div className="space-y-3">
-                  <p className="text-[9.5px] font-semibold uppercase tracking-[0.18em] text-[#932828]">
-                    DECRYPTED VAULT UNITS ({decryptedUnits.length})
-                  </p>
-                  {decryptedUnits.map((unit) => (
-                    <div
-                      key={unit.id}
-                      className="border border-[#111111] bg-white p-4 space-y-2"
-                    >
-                      <div className="flex items-center justify-between pb-2 border-b border-[#ecece9]">
-                        <span className="font-mono text-[11px] font-semibold text-[#111111]">
-                          {unit.label}
-                        </span>
-                        <span
-                          className={`text-[8.5px] uppercase tracking-[0.16em] px-2 py-0.5 ${
-                            unit.status === "AVAILABLE"
-                              ? "bg-[#111111] text-white"
-                              : "bg-[#f2f1ed] text-[#666666]"
-                          }`}
-                        >
-                          {unit.status}
-                        </span>
-                      </div>
-                      <div className="font-mono text-[11px] space-y-1 text-[#111111]">
-                        <p>
-                          <span className="text-[#777777]">Username:</span>{" "}
-                          {unit.username || "—"}
-                        </p>
-                        <p>
-                          <span className="text-[#777777]">Password:</span>{" "}
-                          {unit.password || "—"}
-                        </p>
-                        <p>
-                          <span className="text-[#777777]">Original Email:</span>{" "}
-                          {unit.originalEmail || "—"}
-                        </p>
-                        <p>
-                          <span className="text-[#777777]">Email Pass / PIN:</span>{" "}
-                          {unit.emailPasswordOrPin || "—"}
-                        </p>
-                        <p>
-                          <span className="text-[#777777]">Backup / Notes:</span>{" "}
-                          {unit.backupCodes || "—"}
-                        </p>
-                      </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[9.5px] font-semibold uppercase tracking-[0.18em] text-[#932828]">
+                      DECRYPTED VAULT UNITS ({decryptedUnits.length})
+                    </p>
+                    {decryptedUnits.length === 0 && (
+                      <span className="text-[9px] uppercase tracking-[0.14em] px-2 py-0.5 bg-[#932828] text-white">
+                        OUT OF STOCK (0 UNITS)
+                      </span>
+                    )}
+                  </div>
+                  {decryptedUnits.length === 0 ? (
+                    <div className="border border-[#e5e5e3] bg-[#faf9f6] p-4 text-xs text-[#666666]">
+                      All credential units have been deleted or delivered. This product now displays as OUT OF STOCK on the storefront.
                     </div>
-                  ))}
+                  ) : (
+                    decryptedUnits.map((unit) => (
+                      <div
+                        key={unit.id}
+                        className="border border-[#111111] bg-white p-4 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#ecece9]">
+                          <span className="font-mono text-[11px] font-semibold text-[#111111]">
+                            {unit.label}
+                          </span>
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={`text-[8.5px] uppercase tracking-[0.16em] px-2 py-0.5 ${
+                                unit.status === "AVAILABLE"
+                                  ? "bg-[#111111] text-white"
+                                  : "bg-[#f2f1ed] text-[#666666]"
+                              }`}
+                            >
+                              {unit.status}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={Boolean(deletingUnitId)}
+                              onClick={() =>
+                                void handleDeleteVaultUnits({ unitId: unit.id })
+                              }
+                              className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#932828] hover:underline disabled:opacity-40 cursor-pointer"
+                            >
+                              {deletingUnitId === unit.id
+                                ? "DELETING..."
+                                : "DELETE CREDENTIAL"}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="font-mono text-[11px] space-y-1 text-[#111111]">
+                          <p>
+                            <span className="text-[#777777]">Username:</span>{" "}
+                            {unit.username || "—"}
+                          </p>
+                          <p>
+                            <span className="text-[#777777]">Password:</span>{" "}
+                            {unit.password || "—"}
+                          </p>
+                          <p>
+                            <span className="text-[#777777]">Original Email:</span>{" "}
+                            {unit.originalEmail || "—"}
+                          </p>
+                          <p>
+                            <span className="text-[#777777]">Email Pass / PIN:</span>{" "}
+                            {unit.emailPasswordOrPin || "—"}
+                          </p>
+                          <p>
+                            <span className="text-[#777777]">Backup / Notes:</span>{" "}
+                            {unit.backupCodes || "—"}
+                          </p>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
             </div>

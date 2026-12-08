@@ -1,14 +1,9 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { Db } from "mongodb";
-import {
-  decryptSecretString,
-  EncryptedVaultBlob,
-  encryptSecretString,
-} from "@/lib/crypto";
+import { EncryptedVaultBlob } from "@/lib/crypto";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import {
-  decryptRuntimeSecret,
   encryptRuntimeSecret,
   getConfiguredPortalSlug,
   getOrCreateSessionSecret,
@@ -27,8 +22,6 @@ export interface OperatorDoc {
   tokenVersion: number;
   totpEnabled: boolean;
   totpSecretEncrypted?: EncryptedVaultBlob | null;
-  turnstileSiteKey?: string;
-  turnstileSecretKeyEncrypted?: EncryptedVaultBlob | null;
   failedAttempts?: number;
   lockedUntil?: string | null;
   updatedAt: string;
@@ -122,10 +115,6 @@ function getInitialOperatorSeed(): OperatorDoc {
       totpSecretEncrypted: cfg.operator.totpSecretEncrypted
         ? { ...cfg.operator.totpSecretEncrypted, keyFingerprint: "runtime" }
         : null,
-      turnstileSiteKey: cfg.turnstileSiteKey || "",
-      turnstileSecretKeyEncrypted: cfg.turnstileSecretKeyEncrypted
-        ? { ...cfg.turnstileSecretKeyEncrypted, keyFingerprint: "runtime" }
-        : null,
       failedAttempts: cfg.operator.failedAttempts || 0,
       lockedUntil: cfg.operator.lockedUntil || null,
       updatedAt: cfg.operator.updatedAt,
@@ -165,10 +154,6 @@ function getInitialOperatorSeed(): OperatorDoc {
     tokenVersion: 1,
     totpEnabled: false,
     totpSecretEncrypted: null,
-    turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || "").trim(),
-    turnstileSecretKeyEncrypted: process.env.TURNSTILE_SECRET_KEY
-      ? encryptSecretString(process.env.TURNSTILE_SECRET_KEY.trim())
-      : null,
     failedAttempts: 0,
     lockedUntil: null,
     updatedAt: now,
@@ -192,48 +177,12 @@ export async function ensureOperatorSeed(db: Db | null): Promise<OperatorDoc> {
   return seed;
 }
 
-export async function getTurnstileConfig(db: Db | null): Promise<{
-  siteKey: string;
-  secretKey: string;
-}> {
-  const cfg = readRuntimeConfig();
-  const envSite = (process.env.TURNSTILE_SITE_KEY || "").trim();
-  const envSecret = (process.env.TURNSTILE_SECRET_KEY || "").trim();
-
-  let runtimeSecret = envSecret;
-  if (cfg.turnstileSecretKeyEncrypted) {
-    try {
-      runtimeSecret = decryptRuntimeSecret(cfg.turnstileSecretKeyEncrypted);
-    } catch {
-      runtimeSecret = envSecret;
-    }
-  }
-  const runtimeSite = (cfg.turnstileSiteKey || envSite).trim();
-
-  if (!db) {
-    return { siteKey: runtimeSite, secretKey: runtimeSecret };
-  }
-
-  const op = await ensureOperatorSeed(db);
-  const siteKey = (op.turnstileSiteKey || runtimeSite).trim();
-  let secretKey = runtimeSecret;
-  if (op.turnstileSecretKeyEncrypted) {
-    try {
-      secretKey = decryptSecretString(op.turnstileSecretKeyEncrypted);
-    } catch {
-      secretKey = runtimeSecret;
-    }
-  }
-  return { siteKey, secretKey };
-}
-
 export async function saveOperatorUpdate(params: {
   db: Db | null;
   updates: Partial<OperatorDoc>;
-  turnstileSecretPlain?: string;
   totpSecretPlain?: string | null;
 }): Promise<void> {
-  const { db, updates, turnstileSecretPlain, totpSecretPlain } = params;
+  const { db, updates, totpSecretPlain } = params;
 
   writeRuntimeConfig((prev) => {
     const baseOp = prev.operator || {
@@ -280,16 +229,6 @@ export async function saveOperatorUpdate(params: {
 
     return {
       ...prev,
-      ...(updates.turnstileSiteKey !== undefined
-        ? { turnstileSiteKey: updates.turnstileSiteKey }
-        : {}),
-      ...(turnstileSecretPlain !== undefined
-        ? {
-            turnstileSecretKeyEncrypted: turnstileSecretPlain
-              ? encryptRuntimeSecret(turnstileSecretPlain)
-              : null,
-          }
-        : {}),
       operator: nextOp,
     };
   });

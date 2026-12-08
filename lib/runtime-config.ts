@@ -29,6 +29,10 @@ export interface RuntimeConfigFile {
   mongodbDb?: string;
   famgatewayBaseUrl?: string;
   famgatewayApiKeyEncrypted?: RuntimeEncryptedBlob | null;
+  atlosMerchantId?: string;
+  atlosApiBaseUrl?: string;
+  atlosWidgetUrl?: string;
+  atlosApiSecretEncrypted?: RuntimeEncryptedBlob | null;
   usdToInrRate?: number;
   smtpHost?: string;
   smtpPort?: number;
@@ -40,8 +44,6 @@ export interface RuntimeConfigFile {
   discordStockWebhookUrl?: string;
   discordDropsWebhookUrl?: string;
   lowStockThreshold?: number;
-  turnstileSiteKey?: string;
-  turnstileSecretKeyEncrypted?: RuntimeEncryptedBlob | null;
   operator?: RuntimeOperatorState | null;
   homeBanner?: {
     heroImage: string;

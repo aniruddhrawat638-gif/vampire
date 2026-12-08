@@ -23,9 +23,27 @@ interface RevealedCredentialItem {
   };
 }
 
+interface AtlosWidgetWindow extends Window {
+  atlos?: {
+    Pay: (opts: {
+      merchantId: string;
+      orderId: string;
+      orderAmount: number;
+      orderCurrency?: string;
+      postbackUrl?: string;
+      onSuccess?: () => void;
+      onCompleted?: () => void;
+    }) => void;
+  };
+}
+
 interface PendingUpiSession {
   orderId: string;
+  paymentMethod?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO";
   famgatewayOrderId: string;
+  merchantId?: string;
+  postbackUrl?: string;
+  txId?: string;
   receiptToken?: string;
   amountInr: number;
   amountUsd: number;
@@ -40,7 +58,11 @@ interface PendingUpiSession {
 
 interface VerifiedOrderReceipt {
   orderId: string;
+  paymentMethod?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO" | "MANUAL";
   famgatewayOrderId?: string;
+  txId?: string;
+  merchantId?: string;
+  postbackUrl?: string;
   status?: "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED";
   utr?: string;
   amountInr?: number;
@@ -260,12 +282,20 @@ export function Overlays() {
     stockNotice,
     setStockNotice,
     usdToInrRate,
+    atlosEnabled,
+    atlosMerchantId,
+    atlosWidgetUrl,
   } = useStore();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [checkoutEmail, setCheckoutEmail] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [checkoutMethod, setCheckoutMethod] = useState<
+    "FAMGATEWAY_UPI" | "ATLOS_CRYPTO"
+  >("FAMGATEWAY_UPI");
+  const [txIdInput, setTxIdInput] = useState("");
+  const [openingAtlosWidget, setOpeningAtlosWidget] = useState(false);
   const [creatingPayment, setCreatingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [verifyWarning, setVerifyWarning] = useState<string | null>(null);
@@ -359,26 +389,66 @@ export function Overlays() {
   }, [products, searchQuery]);
 
   const verifyPaymentOrder = React.useCallback(
-    async (orderId: string, tokenOverride?: string, forceCheck = false) => {
+    async (
+      orderId: string,
+      tokenOverride?: string,
+      forceCheck = false,
+      methodOverride?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO",
+      txIdOverride?: string
+    ) => {
       setVerifyingNow(true);
       setVerifyWarning(null);
       try {
         const token = tokenOverride || readStoredToken(orderId) || "";
+        const savedOrder = readStoredClientOrders().find(
+          (o) => o.orderId === orderId
+        );
+        let storedPending: PendingUpiSession | null = null;
+        try {
+          const raw = window.localStorage.getItem(PENDING_UPI_KEY);
+          if (raw) storedPending = JSON.parse(raw) as PendingUpiSession;
+        } catch {
+          storedPending = null;
+        }
+        const method =
+          methodOverride ||
+          (storedPending?.orderId === orderId
+            ? storedPending.paymentMethod
+            : undefined) ||
+          (savedOrder?.paymentMethod === "ATLOS_CRYPTO"
+            ? "ATLOS_CRYPTO"
+            : "FAMGATEWAY_UPI");
+        const activeTxId = (
+          txIdOverride ??
+          (storedPending?.orderId === orderId ? storedPending.txId : undefined) ??
+          savedOrder?.txId ??
+          ""
+        ).trim();
+
         const params = new URLSearchParams({ orderId });
         if (token) params.set("token", token);
         if (forceCheck) params.set("forceCheck", "1");
+        if (method === "ATLOS_CRYPTO" && activeTxId) {
+          params.set("txId", activeTxId);
+        }
 
-        const res = await fetch(
-          `/api/payments/famgateway/verify?${params.toString()}`,
-          { cache: "no-store" }
-        );
+        const verifyPath =
+          method === "ATLOS_CRYPTO"
+            ? "/api/payments/atlos/verify"
+            : "/api/payments/famgateway/verify";
+
+        const res = await fetch(`${verifyPath}?${params.toString()}`, {
+          cache: "no-store",
+        });
         const data = (await res.json()) as {
           paid?: boolean;
           status?: string;
           expired?: boolean;
           expiresAt?: string;
           orderId?: string;
+          paymentMethod?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO" | "MANUAL";
           famgatewayOrderId?: string;
+          txId?: string;
           utr?: string;
           emailSent?: boolean;
           emailError?: string;
@@ -394,7 +464,9 @@ export function Overlays() {
             email?: string;
             amountInr?: number;
             totalUsd?: number;
+            paymentMethod?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO" | "MANUAL";
             famgatewayOrderId?: string;
+            txId?: string;
             qrUrl?: string;
             checkoutUrl?: string;
             upiIntent?: string;
@@ -410,8 +482,11 @@ export function Overlays() {
             .join(", ");
           const receipt: VerifiedOrderReceipt = {
             orderId: data.orderId || data.order?.id || orderId,
+            paymentMethod:
+              data.paymentMethod || data.order?.paymentMethod || method,
             famgatewayOrderId:
               data.famgatewayOrderId || data.order?.famgatewayOrderId,
+            txId: data.txId || data.order?.txId || activeTxId || undefined,
             status: "DISPATCHED",
             utr: data.utr,
             amountInr: data.order?.amountInr,
@@ -623,10 +698,14 @@ export function Overlays() {
     };
   }, [pendingUpi, verifyPaymentOrder]);
 
-  const startCheckoutSession = async (emailOverride?: string) => {
+  const startCheckoutSession = async (
+    emailOverride?: string,
+    methodOverride?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO"
+  ) => {
     if (cart.length === 0) return;
 
     const targetEmail = (emailOverride ?? checkoutEmail).trim();
+    const method = methodOverride ?? checkoutMethod;
     if (!targetEmail || !targetEmail.includes("@")) {
       setPaymentError("Enter a valid credential delivery email first.");
       return;
@@ -637,9 +716,14 @@ export function Overlays() {
     setVerifyWarning(null);
     setExpiredSession(null);
     setVerifiedReceipt(null);
+    setTxIdInput("");
 
     try {
-      const res = await fetch("/api/payments/famgateway/create", {
+      const endpoint =
+        method === "ATLOS_CRYPTO"
+          ? "/api/payments/atlos/create"
+          : "/api/payments/famgateway/create";
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -651,7 +735,10 @@ export function Overlays() {
       });
       const data = (await res.json()) as {
         orderId?: string;
+        paymentMethod?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO";
         famgatewayOrderId?: string;
+        merchantId?: string;
+        postbackUrl?: string;
         receiptToken?: string;
         amountInr?: number;
         amountUsd?: number;
@@ -664,17 +751,30 @@ export function Overlays() {
         error?: string;
       };
 
-      if (!res.ok || !data.orderId || !data.famgatewayOrderId) {
-        setPaymentError(data.error || "Unable to create FamGateway UPI order.");
+      if (
+        !res.ok ||
+        !data.orderId ||
+        (method === "FAMGATEWAY_UPI" && !data.famgatewayOrderId)
+      ) {
+        setPaymentError(
+          data.error ||
+            (method === "ATLOS_CRYPTO"
+              ? "Unable to create ATLOS Crypto order."
+              : "Unable to create FamGateway UPI order.")
+        );
         return;
       }
 
+      const defaultTtl = method === "ATLOS_CRYPTO" ? 15 * 60 * 1000 : 5 * 60 * 1000;
       const expiresAt =
-        data.expiresAt || new Date(Date.now() + 5 * 60 * 1000).toISOString();
+        data.expiresAt || new Date(Date.now() + defaultTtl).toISOString();
 
       const session: PendingUpiSession = {
         orderId: data.orderId,
-        famgatewayOrderId: data.famgatewayOrderId,
+        paymentMethod: method,
+        famgatewayOrderId: data.famgatewayOrderId || "",
+        merchantId: data.merchantId || atlosMerchantId,
+        postbackUrl: data.postbackUrl,
         receiptToken: data.receiptToken,
         amountInr: data.amountInr || 0,
         amountUsd: data.amountUsd || cartSubtotalUsd,
@@ -699,7 +799,10 @@ export function Overlays() {
       setClientOrders(
         upsertClientOrder({
           orderId: session.orderId,
-          famgatewayOrderId: session.famgatewayOrderId,
+          paymentMethod: method,
+          famgatewayOrderId: session.famgatewayOrderId || undefined,
+          merchantId: session.merchantId,
+          postbackUrl: session.postbackUrl,
           receiptToken: session.receiptToken,
           status: "PAYMENT PENDING",
           amountInr: session.amountInr,
@@ -721,9 +824,86 @@ export function Overlays() {
       );
       setPendingUpi(session);
     } catch {
-      setPaymentError("Network error while creating FamGateway UPI order.");
+      setPaymentError("Network error while initializing payment session.");
     } finally {
       setCreatingPayment(false);
+    }
+  };
+
+  const launchAtlosWidget = async (session: PendingUpiSession) => {
+    const win = window as AtlosWidgetWindow;
+    setOpeningAtlosWidget(true);
+    setVerifyWarning(null);
+    const widgetScriptUrl =
+      atlosWidgetUrl || "https://atlos.io/packages/app/atlos.js";
+    try {
+      if (!win.atlos?.Pay) {
+        await new Promise<void>((resolve, reject) => {
+          const existing = Array.from(document.scripts).find(
+            (s) => s.src === widgetScriptUrl
+          );
+          if (existing) {
+            if (win.atlos?.Pay) {
+              resolve();
+              return;
+            }
+            existing.addEventListener("load", () => resolve(), { once: true });
+            existing.addEventListener(
+              "error",
+              () => reject(new Error("Failed to load ATLOS widget script.")),
+              { once: true }
+            );
+            return;
+          }
+          const script = document.createElement("script");
+          script.src = widgetScriptUrl;
+          script.async = true;
+          script.onload = () => resolve();
+          script.onerror = () =>
+            reject(new Error("Failed to load ATLOS widget script."));
+          document.body.appendChild(script);
+        });
+      }
+
+      const merchantId = session.merchantId || atlosMerchantId;
+      if (!merchantId || !win.atlos?.Pay) {
+        setVerifyWarning(
+          "ATLOS widget could not initialize. Use TxID verification below once transferred."
+        );
+        return;
+      }
+
+      win.atlos.Pay({
+        merchantId,
+        orderId: session.orderId,
+        orderAmount: Number(session.amountUsd.toFixed(2)) || session.amountUsd,
+        orderCurrency: "USD",
+        postbackUrl: session.postbackUrl,
+        onSuccess: () => {
+          void verifyPaymentOrder(
+            session.orderId,
+            session.receiptToken,
+            true,
+            "ATLOS_CRYPTO"
+          );
+        },
+        onCompleted: () => {
+          void verifyPaymentOrder(
+            session.orderId,
+            session.receiptToken,
+            true,
+            "ATLOS_CRYPTO"
+          );
+        },
+      });
+    } catch (err) {
+      setVerifyWarning(
+        err instanceof Error
+          ? err.message
+          : "Unable to open ATLOS modal. Paste TxID below to verify."
+      );
+    } finally {
+      setOpeningAtlosWidget(false);
     }
   };
 
@@ -869,7 +1049,9 @@ export function Overlays() {
                 <div className="border border-[#111111] p-5 bg-[#faf9f6] space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[9.5px] uppercase tracking-[0.18em] font-semibold text-[#932828]">
-                      AUTO UPI PAYMENT &middot; FAMGATEWAY
+                      {pendingUpi.paymentMethod === "ATLOS_CRYPTO"
+                        ? "ATLOS CRYPTO PAYMENT · TXID AUTO-VERIFY"
+                        : "AUTO UPI PAYMENT · FAMGATEWAY"}
                     </span>
                     <span
                       className={`font-mono text-[10px] font-semibold px-2 py-0.5 border ${
@@ -904,14 +1086,29 @@ export function Overlays() {
 
                   <div>
                     <p className="font-editorial text-3xl text-[#111111]">
-                      &#8377;{pendingUpi.amountInr.toLocaleString("en-IN")}
+                      {pendingUpi.paymentMethod === "ATLOS_CRYPTO"
+                        ? `$${pendingUpi.amountUsd.toLocaleString("en-US", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 4,
+                          })} USD`
+                        : `₹${pendingUpi.amountInr.toLocaleString("en-IN")}`}
                     </p>
-                    <p className="text-[11px] text-[#666666] mt-0.5">
-                      FamGateway ID:{" "}
-                      <code className="font-mono text-[#111111]">
-                        {pendingUpi.famgatewayOrderId}
-                      </code>
-                    </p>
+                    {pendingUpi.famgatewayOrderId && (
+                      <p className="text-[11px] text-[#666666] mt-0.5">
+                        FamGateway ID:{" "}
+                        <code className="font-mono text-[#111111]">
+                          {pendingUpi.famgatewayOrderId}
+                        </code>
+                      </p>
+                    )}
+                    {pendingUpi.merchantId && (
+                      <p className="text-[11px] text-[#666666] mt-0.5">
+                        ATLOS Merchant:{" "}
+                        <code className="font-mono text-[#111111]">
+                          {pendingUpi.merchantId}
+                        </code>
+                      </p>
+                    )}
                     {pendingUpi.upiId && (
                       <p className="text-[11px] text-[#666666]">
                         UPI ID:{" "}
@@ -930,37 +1127,102 @@ export function Overlays() {
                     )}
                   </div>
 
-                  {pendingUpi.qrUrl && (
-                    <div className="bg-white border border-[#e5e5e3] p-4 flex justify-center">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={pendingUpi.qrUrl}
-                        alt="FamGateway UPI QR Code"
-                        className="w-48 h-48 object-contain"
-                      />
-                    </div>
-                  )}
+                  {pendingUpi.paymentMethod === "ATLOS_CRYPTO" ? (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        disabled={openingAtlosWidget}
+                        onClick={() => void launchAtlosWidget(pendingUpi)}
+                        className="w-full bg-[#111111] text-white py-3 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a] disabled:opacity-50 cursor-pointer"
+                      >
+                        {openingAtlosWidget
+                          ? "LOADING ATLOS CHECKOUT..."
+                          : "OPEN ATLOS CRYPTO CHECKOUT"}
+                      </button>
 
-                  <div className="space-y-2">
-                    {pendingUpi.upiIntent && (
-                      <a
-                        href={pendingUpi.upiIntent}
-                        className="block w-full text-center bg-[#111111] text-white py-3 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a]"
-                      >
-                        OPEN UPI APP
-                      </a>
-                    )}
-                    {pendingUpi.checkoutUrl && (
-                      <a
-                        href={pendingUpi.checkoutUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block w-full text-center bg-white border border-[#111111] text-[#111111] py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#f2f1ed]"
-                      >
-                        OPEN FAMGATEWAY CHECKOUT
-                      </a>
-                    )}
-                  </div>
+                      <div className="border border-[#e5e5e3] bg-white p-3.5 space-y-2">
+                        <label
+                          htmlFor="atlos-txid-input"
+                          className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666]"
+                        >
+                          PASTE TXID / BLOCKCHAIN HASH FOR AUTO-VERIFY
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            id="atlos-txid-input"
+                            type="text"
+                            value={txIdInput || pendingUpi.txId || ""}
+                            onChange={(e) => setTxIdInput(e.target.value)}
+                            placeholder="0x... or blockchain TxID"
+                            className="flex-1 border border-[#dcdcd8] px-2.5 py-1.5 font-mono text-[11px] text-[#111111] focus:outline-none focus:border-[#111111]"
+                          />
+                          <button
+                            type="button"
+                            disabled={verifyingNow}
+                            onClick={() => {
+                              const submitted = txIdInput.trim();
+                              const updated: PendingUpiSession = {
+                                ...pendingUpi,
+                                txId: submitted || pendingUpi.txId,
+                              };
+                              window.localStorage.setItem(
+                                PENDING_UPI_KEY,
+                                JSON.stringify(updated)
+                              );
+                              setPendingUpi(updated);
+                              void verifyPaymentOrder(
+                                pendingUpi.orderId,
+                                pendingUpi.receiptToken,
+                                true,
+                                "ATLOS_CRYPTO",
+                                updated.txId
+                              );
+                            }}
+                            className="bg-[#111111] text-white px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] hover:bg-[#2a2a2a] disabled:opacity-50 cursor-pointer shrink-0"
+                          >
+                            {verifyingNow ? "CHECKING..." : "VERIFY TXID"}
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-[#777777]">
+                          We automatically match your Order ID or submitted TxID against ATLOS confirmed transactions every 3 seconds.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {pendingUpi.qrUrl && (
+                        <div className="bg-white border border-[#e5e5e3] p-4 flex justify-center">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={pendingUpi.qrUrl}
+                            alt="FamGateway UPI QR Code"
+                            className="w-48 h-48 object-contain"
+                          />
+                        </div>
+                      )}
+
+                      <div className="space-y-2">
+                        {pendingUpi.upiIntent && (
+                          <a
+                            href={pendingUpi.upiIntent}
+                            className="block w-full text-center bg-[#111111] text-white py-3 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a]"
+                          >
+                            OPEN UPI APP
+                          </a>
+                        )}
+                        {pendingUpi.checkoutUrl && (
+                          <a
+                            href={pendingUpi.checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block w-full text-center bg-white border border-[#111111] text-[#111111] py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#f2f1ed]"
+                          >
+                            OPEN FAMGATEWAY CHECKOUT
+                          </a>
+                        )}
+                      </div>
+                    </>
+                  )}
 
                   {verifyWarning && (
                     <p className="font-mono text-[10px] text-[#932828] bg-white border border-[#932828]/30 px-3 py-2">
@@ -971,7 +1233,9 @@ export function Overlays() {
                   <div className="pt-2 border-t border-[#e5e5e3] flex items-center justify-between gap-3">
                     <span className="text-[10px] uppercase tracking-[0.14em] text-[#555555]">
                       {verifyingNow
-                        ? "VERIFYING WITH FAMGATEWAY..."
+                        ? pendingUpi.paymentMethod === "ATLOS_CRYPTO"
+                          ? "VERIFYING WITH ATLOS..."
+                          : "VERIFYING WITH FAMGATEWAY..."
                         : "AUTO-VERIFYING EVERY 3S..."}
                     </span>
                     <button
@@ -981,7 +1245,9 @@ export function Overlays() {
                         void verifyPaymentOrder(
                           pendingUpi.orderId,
                           pendingUpi.receiptToken,
-                          true
+                          true,
+                          pendingUpi.paymentMethod,
+                          txIdInput.trim() || pendingUpi.txId
                         )
                       }
                       className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#111111] underline underline-offset-4 cursor-pointer"
@@ -1027,13 +1293,18 @@ export function Overlays() {
                         type="button"
                         disabled={creatingPayment}
                         onClick={() =>
-                          void startCheckoutSession(expiredSession.email)
+                          void startCheckoutSession(
+                            expiredSession.email,
+                            expiredSession.paymentMethod
+                          )
                         }
                         className="w-full bg-[#111111] text-white py-3 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a] disabled:opacity-50 cursor-pointer"
                       >
                         {creatingPayment
                           ? "GENERATING NEW SESSION..."
-                          : "GENERATE NEW UPI SESSION"}
+                          : expiredSession.paymentMethod === "ATLOS_CRYPTO"
+                            ? "GENERATE NEW CRYPTO SESSION"
+                            : "GENERATE NEW UPI SESSION"}
                       </button>
                     )}
 
@@ -1044,7 +1315,9 @@ export function Overlays() {
                         void verifyPaymentOrder(
                           expiredSession.orderId,
                           expiredSession.receiptToken,
-                          true
+                          true,
+                          expiredSession.paymentMethod,
+                          expiredSession.txId
                         )
                       }
                       className="w-full bg-white border border-[#111111] text-[#111111] py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] hover:bg-[#f2f1ed] disabled:opacity-50 cursor-pointer"
@@ -1498,6 +1771,41 @@ export function Overlays() {
                   </p>
                 )}
 
+                <div className="space-y-1.5">
+                  <span className="block text-[9px] uppercase tracking-[0.18em] text-[#666666]">
+                    PAYMENT METHOD
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutMethod("FAMGATEWAY_UPI")}
+                      className={`py-2 px-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] border cursor-pointer transition-colors ${
+                        checkoutMethod === "FAMGATEWAY_UPI"
+                          ? "border-[#111111] bg-[#111111] text-white"
+                          : "border-[#dcdcd8] bg-white text-[#555555] hover:border-[#111111]"
+                      }`}
+                    >
+                      UPI (FAMGATEWAY)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutMethod("ATLOS_CRYPTO")}
+                      className={`py-2 px-2.5 text-[9.5px] font-semibold uppercase tracking-[0.14em] border cursor-pointer transition-colors ${
+                        checkoutMethod === "ATLOS_CRYPTO"
+                          ? "border-[#111111] bg-[#111111] text-white"
+                          : "border-[#dcdcd8] bg-white text-[#555555] hover:border-[#111111]"
+                      }`}
+                    >
+                      CRYPTO (ATLOS)
+                    </button>
+                  </div>
+                  {checkoutMethod === "ATLOS_CRYPTO" && !atlosEnabled && (
+                    <p className="text-[10px] text-[#932828]">
+                      ATLOS Merchant ID / ApiSecret must be saved in Admin Console.
+                    </p>
+                  )}
+                </div>
+
                 {(() => {
                   const hasStockIssue = cart.some((c) => {
                     const p = products.find((x) => x.id === c.productId);
@@ -1516,8 +1824,12 @@ export function Overlays() {
                       {hasStockIssue
                         ? "OUT OF STOCK — REMOVE UNAVAILABLE ITEMS"
                         : creatingPayment
-                          ? "GENERATING AUTO UPI..."
-                          : "PAY VIA AUTO UPI (FAMGATEWAY)"}
+                          ? checkoutMethod === "ATLOS_CRYPTO"
+                            ? "INITIALIZING ATLOS CRYPTO..."
+                            : "GENERATING AUTO UPI..."
+                          : checkoutMethod === "ATLOS_CRYPTO"
+                            ? "PAY WITH CRYPTO (ATLOS · TXID)"
+                            : "PAY VIA AUTO UPI (FAMGATEWAY)"}
                     </button>
                   );
                 })()}
@@ -1833,21 +2145,33 @@ export function Overlays() {
                                       void verifyPaymentOrder(
                                         rec.orderId,
                                         rec.receiptToken,
-                                        true
+                                        true,
+                                        rec.paymentMethod === "ATLOS_CRYPTO"
+                                          ? "ATLOS_CRYPTO"
+                                          : "FAMGATEWAY_UPI",
+                                        rec.txId
                                       );
                                     }}
                                     className="text-[9.5px] uppercase tracking-[0.16em] font-semibold text-[#111111] underline underline-offset-4 cursor-pointer"
                                   >
                                     VERIFY PAYMENT &amp; REVEAL
                                   </button>
-                                  {rec.qrUrl && rec.expiresAt && (
+                                  {(rec.qrUrl || rec.paymentMethod === "ATLOS_CRYPTO") &&
+                                    rec.expiresAt && (
                                     <button
                                       type="button"
                                       onClick={() => {
                                         const resumed: PendingUpiSession = {
                                           orderId: rec.orderId,
+                                          paymentMethod:
+                                            rec.paymentMethod === "ATLOS_CRYPTO"
+                                              ? "ATLOS_CRYPTO"
+                                              : "FAMGATEWAY_UPI",
                                           famgatewayOrderId:
                                             rec.famgatewayOrderId || "",
+                                          merchantId: rec.merchantId,
+                                          postbackUrl: rec.postbackUrl,
+                                          txId: rec.txId,
                                           receiptToken: rec.receiptToken,
                                           amountInr: rec.amountInr || 0,
                                           amountUsd: rec.amountUsd || 0,
@@ -1879,7 +2203,9 @@ export function Overlays() {
                                       }}
                                       className="text-[9.5px] uppercase tracking-[0.16em] text-[#932828] underline underline-offset-4 cursor-pointer"
                                     >
-                                      OPEN PAYMENT QR
+                                      {rec.paymentMethod === "ATLOS_CRYPTO"
+                                        ? "OPEN ATLOS / TXID"
+                                        : "OPEN PAYMENT QR"}
                                     </button>
                                   )}
                                 </div>
