@@ -71,6 +71,12 @@ export function AdminConsoleView({
   const [tab, setTab] = useState<
     "console" | "banner" | "ledger" | "integrations" | "security"
   >(initialTab);
+  const [ledgerFilter, setLedgerFilter] = useState<
+    "ALL" | "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED"
+  >("ALL");
+  const [verifyingOrderId, setVerifyingOrderId] = useState<string | null>(null);
+  const [syncingPending, setSyncingPending] = useState(false);
+  const [ledgerNotice, setLedgerNotice] = useState<string | null>(null);
   const [inspectProduct, setInspectProduct] = useState<Product | null>(null);
   const [vaultMeta, setVaultMeta] = useState<VaultMetadata | null>(null);
   const [decryptedUnits, setDecryptedUnits] = useState<
@@ -88,6 +94,96 @@ export function AdminConsoleView({
     router.replace(`${portalBasePath}/login`);
     router.refresh();
   };
+
+  const handleVerifyLedgerOrder = async (orderId: string) => {
+    setVerifyingOrderId(orderId);
+    setLedgerNotice(null);
+    try {
+      const res = await fetch(
+        `/api/payments/famgateway/verify?orderId=${encodeURIComponent(orderId)}&forceCheck=1`,
+        { cache: "no-store" }
+      );
+      const data = (await res.json()) as {
+        paid?: boolean;
+        status?: string;
+        expired?: boolean;
+        emailSent?: boolean;
+        emailError?: string;
+        verifyWarning?: string;
+        error?: string;
+      };
+      if (data.paid) {
+        setLedgerNotice(
+          `Order ${orderId} verified & fulfilled (Email: ${
+            data.emailSent ? "Sent" : data.emailError || "Failed"
+          }).`
+        );
+      } else if (data.expired || data.status === "EXPIRED") {
+        setLedgerNotice(`Order ${orderId} marked EXPIRED on FamGateway.`);
+      } else {
+        setLedgerNotice(
+          data.verifyWarning ||
+            data.error ||
+            `Order ${orderId} is still ${data.status || "PENDING"}.`
+        );
+      }
+      await loadAdminData();
+    } catch {
+      setLedgerNotice(`Failed to verify order ${orderId}.`);
+    } finally {
+      setVerifyingOrderId(null);
+    }
+  };
+
+  const handleSyncAllPendingOrders = async () => {
+    const pendingList = orders.filter((o) => o.status === "PAYMENT PENDING");
+    if (pendingList.length === 0) return;
+    setSyncingPending(true);
+    setLedgerNotice(null);
+    let verifiedCount = 0;
+    let expiredCount = 0;
+
+    for (const ord of pendingList) {
+      try {
+        const res = await fetch(
+          `/api/payments/famgateway/verify?orderId=${encodeURIComponent(ord.id)}&forceCheck=1`,
+          { cache: "no-store" }
+        );
+        const data = (await res.json()) as {
+          paid?: boolean;
+          expired?: boolean;
+          status?: string;
+        };
+        if (data.paid) verifiedCount += 1;
+        else if (data.expired || data.status === "EXPIRED") expiredCount += 1;
+      } catch {
+        // continue syncing next order
+      }
+    }
+
+    await loadAdminData();
+    setSyncingPending(false);
+    setLedgerNotice(
+      `Synced ${pendingList.length} pending order(s): ${verifiedCount} verified & fulfilled, ${expiredCount} expired.`
+    );
+  };
+
+  const pendingOrdersCount = orders.filter(
+    (o) => o.status === "PAYMENT PENDING"
+  ).length;
+  const dispatchedOrdersCount = orders.filter(
+    (o) => o.status === "DISPATCHED" || o.status === "HANDOVER PENDING"
+  ).length;
+  const expiredOrdersCount = orders.filter(
+    (o) => o.status === "EXPIRED"
+  ).length;
+  const filteredLedgerOrders = orders.filter((o) => {
+    if (ledgerFilter === "ALL") return true;
+    if (ledgerFilter === "DISPATCHED") {
+      return o.status === "DISPATCHED" || o.status === "HANDOVER PENDING";
+    }
+    return o.status === ledgerFilter;
+  });
 
   const openVaultInspector = async (product: Product) => {
     setInspectProduct(product);
@@ -220,7 +316,8 @@ export function AdminConsoleView({
                   : "text-[#777777] hover:text-[#111111]"
               }`}
             >
-              ORDER LEDGER ({orders.length})
+              ORDER LEDGER ({orders.length}
+              {pendingOrdersCount > 0 ? ` · ${pendingOrdersCount} PENDING` : ""})
             </button>
 
             <button
@@ -329,8 +426,16 @@ export function AdminConsoleView({
                             PUBLISHED
                           </span>
                         )}
-                        <span className="text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 border border-[#dcdcd8] text-[#444444]">
-                          AES-256 VAULT &middot; {item.stock} STOCK
+                        <span
+                          className={`text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 border ${
+                            item.stock <= 0
+                              ? "border-[#932828] bg-[#fdf8f8] text-[#932828] font-semibold"
+                              : "border-[#dcdcd8] text-[#444444]"
+                          }`}
+                        >
+                          {item.stock <= 0
+                            ? "OUT OF STOCK (0 UNITS)"
+                            : `AES-256 VAULT · ${item.stock} STOCK`}
                         </span>
                       </div>
                       <p className="text-[11px] text-[#777777] mt-1 truncate">
@@ -391,67 +496,163 @@ export function AdminConsoleView({
         ) : tab === "security" ? (
           <AdminSecurityPanel />
         ) : (
-          <div className="pt-8">
-            <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
-              CLIENT ACQUISITION LEDGER (MONGODB)
-            </h2>
-            <div className="border border-[#e5e5e3] divide-y divide-[#ecece9]">
-              {orders.map((ord) => (
-                <div
-                  key={ord.id}
-                  className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          <div className="pt-8 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111]">
+                  ORDER &amp; PENDING PAYMENT LEDGER (MONGODB)
+                </h2>
+                <p className="text-[11px] text-[#777777] mt-1">
+                  Track pending UPI checkouts, fulfilled credential dispatches, and expired payment sessions.
+                </p>
+              </div>
+              {pendingOrdersCount > 0 && (
+                <button
+                  type="button"
+                  disabled={syncingPending}
+                  onClick={() => void handleSyncAllPendingOrders()}
+                  className="bg-[#111111] text-white px-4 py-2 text-[9.5px] font-semibold uppercase tracking-[0.18em] hover:bg-[#2a2a2a] disabled:opacity-50 cursor-pointer shrink-0"
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="font-mono text-xs font-semibold text-[#111111]">
-                        {ord.id}
-                      </span>
-                      <span
-                        className={`text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 ${
-                          ord.status === "DISPATCHED"
-                            ? "bg-[#111111] text-white"
-                            : ord.status === "PAYMENT PENDING"
-                              ? "border border-[#932828] text-[#932828]"
-                              : "bg-[#f2f1ed] text-[#444444]"
-                        }`}
-                      >
-                        {ord.status}
-                      </span>
-                      {ord.emailSent && (
-                        <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 border border-[#dcdcd8] text-[#444444]">
-                          EMAIL SENT
-                        </span>
-                      )}
-                      {ord.discordNotified && (
-                        <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 border border-[#dcdcd8] text-[#444444]">
-                          DISCORD ALERTED
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-[#555555] mt-1.5">
-                      {ord.items
-                        .map((i) => `${i.title} ×${i.quantity}`)
-                        .join(" · ")}
-                    </p>
-                    <p className="font-mono text-[10px] text-[#888888] mt-1">
-                      {ord.email} &middot; {ord.date}
-                      {ord.famgatewayOrderId ? ` · FG: ${ord.famgatewayOrderId}` : ""}
-                      {ord.utr ? ` · UTR: ${ord.utr}` : ""}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="font-mono text-sm font-semibold text-[#111111] tabular-nums">
-                      {formatPrice(ord.totalUsd, currency, false, usdToInrRate)}
-                    </div>
-                    {typeof ord.amountInr === "number" && (
-                      <div className="font-mono text-[10px] text-[#777777] mt-0.5">
-                        &#8377;{ord.amountInr.toLocaleString("en-IN")}
-                      </div>
-                    )}
-                  </div>
-                </div>
+                  {syncingPending
+                    ? "SYNCING PENDING..."
+                    : `SYNC ALL PENDING (${pendingOrdersCount})`}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#ecece9] pb-4">
+              {[
+                { key: "ALL" as const, label: `ALL (${orders.length})` },
+                {
+                  key: "PAYMENT PENDING" as const,
+                  label: `PENDING (${pendingOrdersCount})`,
+                },
+                {
+                  key: "DISPATCHED" as const,
+                  label: `DISPATCHED (${dispatchedOrdersCount})`,
+                },
+                {
+                  key: "EXPIRED" as const,
+                  label: `EXPIRED (${expiredOrdersCount})`,
+                },
+              ].map((pill) => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setLedgerFilter(pill.key)}
+                  className={`px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] border cursor-pointer transition-colors ${
+                    ledgerFilter === pill.key
+                      ? pill.key === "PAYMENT PENDING"
+                        ? "border-[#932828] bg-[#932828] text-white"
+                        : "border-[#111111] bg-[#111111] text-white"
+                      : "border-[#dcdcd8] bg-white text-[#555555] hover:border-[#111111]"
+                  }`}
+                >
+                  {pill.label}
+                </button>
               ))}
             </div>
+
+            {ledgerNotice && (
+              <div className="border border-[#111111] bg-[#faf9f6] px-4 py-2.5 text-xs text-[#111111] flex items-center justify-between gap-4">
+                <span>{ledgerNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setLedgerNotice(null)}
+                  className="text-[9px] uppercase tracking-[0.16em] underline cursor-pointer shrink-0"
+                >
+                  DISMISS
+                </button>
+              </div>
+            )}
+
+            {filteredLedgerOrders.length === 0 ? (
+              <div className="border border-[#e5e5e3] p-8 text-center text-xs text-[#777777]">
+                No orders match this ledger filter.
+              </div>
+            ) : (
+              <div className="border border-[#e5e5e3] divide-y divide-[#ecece9]">
+                {filteredLedgerOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-mono text-xs font-semibold text-[#111111]">
+                          {ord.id}
+                        </span>
+                        <span
+                          className={`text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 ${
+                            ord.status === "DISPATCHED"
+                              ? "bg-[#111111] text-white"
+                              : ord.status === "PAYMENT PENDING"
+                                ? "border border-[#932828] text-[#932828]"
+                                : "bg-[#f2f1ed] text-[#444444]"
+                          }`}
+                        >
+                          {ord.status}
+                        </span>
+                        {ord.emailSent && (
+                          <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 border border-[#dcdcd8] text-[#444444]">
+                            EMAIL SENT
+                          </span>
+                        )}
+                        {ord.emailSent === false && ord.emailError && (
+                          <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 border border-[#932828]/40 text-[#932828]">
+                            EMAIL FAILED
+                          </span>
+                        )}
+                        {ord.discordNotified && (
+                          <span className="text-[8.5px] uppercase tracking-[0.14em] px-2 py-0.5 border border-[#dcdcd8] text-[#444444]">
+                            DISCORD ALERTED
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#555555] mt-1.5">
+                        {ord.items
+                          .map((i) => `${i.title} ×${i.quantity}`)
+                          .join(" · ")}
+                      </p>
+                      <p className="font-mono text-[10px] text-[#888888] mt-1">
+                        {ord.email} &middot; {ord.date}
+                        {ord.famgatewayOrderId ? ` · FG: ${ord.famgatewayOrderId}` : ""}
+                        {ord.utr ? ` · UTR: ${ord.utr}` : ""}
+                      </p>
+                      {ord.emailError && (
+                        <p className="font-mono text-[10px] text-[#932828] mt-1">
+                          SMTP Note: {ord.emailError}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex sm:flex-col items-end justify-between gap-2 shrink-0">
+                      <div className="text-right">
+                        <div className="font-mono text-sm font-semibold text-[#111111] tabular-nums">
+                          {formatPrice(ord.totalUsd, currency, false, usdToInrRate)}
+                        </div>
+                        {typeof ord.amountInr === "number" && (
+                          <div className="font-mono text-[10px] text-[#777777] mt-0.5">
+                            &#8377;{ord.amountInr.toLocaleString("en-IN")}
+                          </div>
+                        )}
+                      </div>
+                      {ord.status === "PAYMENT PENDING" && (
+                        <button
+                          type="button"
+                          disabled={verifyingOrderId === ord.id || syncingPending}
+                          onClick={() => void handleVerifyLedgerOrder(ord.id)}
+                          className="border border-[#111111] bg-white px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#111111] hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {verifyingOrderId === ord.id
+                            ? "VERIFYING..."
+                            : "VERIFY & FULFILL"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </main>

@@ -33,8 +33,12 @@ export interface OrderRecord {
   famgatewayOrderId?: string;
   utr?: string;
   emailSent?: boolean;
+  emailError?: string;
   discordNotified?: boolean;
+  discordError?: string;
   dispatchedCount?: number;
+  expiresAt?: string;
+  expiresAtIst?: string;
   status: "PAYMENT PENDING" | "DISPATCHED" | "HANDOVER PENDING" | "EXPIRED";
   email: string;
 }
@@ -334,13 +338,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let lastRefreshAt = 0;
+
     const load = async () => {
       if (!active) return;
+      lastRefreshAt = Date.now();
       await refreshFromDatabase();
     };
     void load();
+
+    const handleVisibleRefresh = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastRefreshAt > 5000
+      ) {
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibleRefresh);
+
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", handleVisibleRefresh);
     };
   }, [refreshFromDatabase]);
 
@@ -521,7 +540,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, message: msg };
     }
     if (product.stock <= 0) {
-      const msg = `No stock available for "${product.title}".`;
+      const msg = `Out of stock: "${product.title}" is currently unavailable.`;
       setStockNotice(msg);
       return { ok: false, message: msg };
     }
@@ -531,7 +550,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const requestedQty = currentQty + quantity;
 
     if (requestedQty > product.stock) {
-      const msg = `No more stock: only ${product.stock} unit(s) available for "${product.title}".`;
+      const msg = `Out of stock: only ${product.stock} unit(s) available for "${product.title}".`;
       setStockNotice(msg);
       return { ok: false, message: msg };
     }
@@ -563,13 +582,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const product = state.products.find((p) => p.id === productId);
     if (!product || product.stock <= 0) {
-      const msg = `No stock available for "${product?.title ?? productId}".`;
+      const msg = `Out of stock: "${product?.title ?? productId}" is currently unavailable.`;
       setStockNotice(msg);
       return { ok: false, message: msg };
     }
 
     if (quantity > product.stock) {
-      const msg = `No more stock: only ${product.stock} unit(s) available for "${product.title}".`;
+      const msg = `Out of stock: only ${product.stock} unit(s) available for "${product.title}".`;
       setStockNotice(msg);
       updatePersistedState((prev) => ({
         ...prev,

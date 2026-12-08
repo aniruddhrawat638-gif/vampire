@@ -299,12 +299,14 @@ export function AllProductsView() {
                     alt={product.title}
                     fill
                     sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                    className="object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                    className={`object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03] ${
+                      product.stock <= 0 ? "opacity-55 grayscale-[40%]" : ""
+                    }`}
                   />
 
                   {product.stock <= 0 ? (
                     <span className="absolute top-3 left-3 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] bg-[#932828] text-white">
-                      NO STOCK
+                      OUT OF STOCK
                     </span>
                   ) : product.badge ? (
                     <span
@@ -333,7 +335,7 @@ export function AllProductsView() {
                         : "bg-white/95 text-[#111111] border border-[#111111]/15 opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 hover:bg-[#111111] hover:text-white cursor-pointer"
                     }`}
                   >
-                    {product.stock <= 0 ? "NO STOCK" : "+ ADD TO BAG"}
+                    {product.stock <= 0 ? "OUT OF STOCK" : "+ ADD TO BAG"}
                   </button>
                 </Link>
 

@@ -12,6 +12,7 @@ interface WebhookPayload {
   payment_status?: string;
   order_status?: string;
   utr?: string;
+  transaction_id?: string;
   paid_at?: string;
   data?: {
     order_id?: string;
@@ -19,6 +20,7 @@ interface WebhookPayload {
     payment_status?: string;
     order_status?: string;
     utr?: string;
+    transaction_id?: string;
     paid_at?: string;
   };
 }
@@ -40,7 +42,7 @@ async function parseWebhookBody(req: NextRequest): Promise<{
         status: params.get("status") || undefined,
         payment_status: params.get("payment_status") || undefined,
         order_status: params.get("order_status") || undefined,
-        utr: params.get("utr") || undefined,
+        utr: params.get("utr") || params.get("transaction_id") || undefined,
         paid_at: params.get("paid_at") || undefined,
       },
     };
@@ -128,7 +130,11 @@ export async function POST(req: NextRequest) {
 
   // Cross-verify directly against FamGateway API (or honor HMAC-signed success payload if API check fails transiently)
   let verifiedStatus: "SUCCESS" | "PENDING" | "EXPIRED" | "FAILED" = "PENDING";
-  let utr = payload.utr || payload.data?.utr;
+  let utr =
+    payload.utr ||
+    payload.data?.utr ||
+    payload.transaction_id ||
+    payload.data?.transaction_id;
   let paidAt = payload.paid_at || payload.data?.paid_at;
 
   try {

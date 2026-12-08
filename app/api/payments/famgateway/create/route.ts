@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     if (product.stock <= 0) {
       return NextResponse.json(
         {
-          error: `No stock available for "${product.title}".`,
+          error: `Out of stock: "${product.title}" is currently unavailable.`,
         },
         { status: 409 }
       );
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
     if (product.stock < qty) {
       return NextResponse.json(
         {
-          error: `No stock: only ${product.stock} unit(s) available for "${product.title}".`,
+          error: `Limited stock: only ${product.stock} unit(s) available for "${product.title}".`,
         },
         { status: 409 }
       );
@@ -95,6 +95,7 @@ export async function POST(req: NextRequest) {
   const amountInr = Math.max(1, Math.round(totalUsd * settings.usdToInrRate));
 
   const orderId = `VM-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+  const receiptToken = crypto.randomBytes(24).toString("hex");
   const origin = req.nextUrl.origin;
   const webhookUrl = `${origin}/api/payments/famgateway/webhook`;
 
@@ -107,7 +108,7 @@ export async function POST(req: NextRequest) {
       customerEmail: email,
       customerPhone: body.customerPhone?.trim(),
       note: `Vampire Mart ${orderId}`,
-      redirectUrl: `${origin}/?order=${encodeURIComponent(orderId)}`,
+      redirectUrl: `${origin}/?order=${encodeURIComponent(orderId)}&token=${encodeURIComponent(receiptToken)}`,
       webhookUrl,
     });
   } catch (err) {
@@ -125,7 +126,6 @@ export async function POST(req: NextRequest) {
   const now = new Date().toISOString();
   const expiresAt =
     fgOrder.expiresAt || new Date(Date.now() + 5 * 60 * 1000).toISOString();
-  const receiptToken = crypto.randomBytes(24).toString("hex");
 
   const orderDoc: StoredOrderDoc = {
     id: orderId,

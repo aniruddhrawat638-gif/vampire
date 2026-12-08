@@ -5,7 +5,6 @@ import {
   EncryptedVaultBlob,
   encryptSecretString,
   encryptVaultUnits,
-  VaultCredentialUnit,
 } from "@/lib/crypto";
 import { loadAdminSettings } from "@/lib/settings";
 import {
@@ -150,44 +149,51 @@ export async function fulfillVerifiedOrder(params: {
         { projection: { _id: 0 } }
       );
 
-      if (!vaultDoc) continue;
-
-      let units: VaultCredentialUnit[] = [];
-      try {
-        units = decryptVaultUnits(vaultDoc.encrypted);
-      } catch {
-        continue;
-      }
-
-      const availableUnits = units.filter((u) => u.status === "AVAILABLE");
-      const toClaim = availableUnits.slice(0, line.quantity);
-      const claimedIds = new Set(toClaim.map((u) => u.id));
-
-      for (const unit of toClaim) {
-        dispatchedForEmail.push({
-          productTitle: line.title,
-          sku: product?.sku || line.sku || line.productId,
-          unit,
-        });
-      }
-
-      // Remove purchased credentials from the encrypted vault
-      const remainingUnits = units.filter((u) => !claimedIds.has(u.id));
-      const reEncrypted = encryptVaultUnits(remainingUnits);
-      const remainingStock = remainingUnits.filter(
-        (u) => u.status === "AVAILABLE"
-      ).length;
-
-      await vaultsCol.updateOne(
-        { productId: line.productId },
-        {
-          $set: {
-            unitCount: remainingUnits.length,
-            encrypted: reEncrypted,
-            updatedAt: new Date().toISOString(),
-          },
-        }
+      let remainingStock = Math.max(
+        0,
+        (product?.stock ?? line.quantity) - line.quantity
       );
+
+      if (vaultDoc) {
+        try {
+          const units = decryptVaultUnits(vaultDoc.encrypted);
+          const availableUnits = units.filter((u) => u.status === "AVAILABLE");
+          const toClaim = availableUnits.slice(0, line.quantity);
+          const claimedIds = new Set(toClaim.map((u) => u.id));
+
+          for (const unit of toClaim) {
+            dispatchedForEmail.push({
+              productTitle: line.title,
+              sku: product?.sku || line.sku || line.productId,
+              unit,
+            });
+          }
+
+          // Remove purchased credentials from the encrypted vault
+          const remainingUnits = units.filter((u) => !claimedIds.has(u.id));
+          const reEncrypted = encryptVaultUnits(remainingUnits);
+          const vaultRemaining = remainingUnits.filter(
+            (u) => u.status === "AVAILABLE"
+          ).length;
+
+          await vaultsCol.updateOne(
+            { productId: line.productId },
+            {
+              $set: {
+                unitCount: remainingUnits.length,
+                encrypted: reEncrypted,
+                updatedAt: new Date().toISOString(),
+              },
+            }
+          );
+
+          if (units.length > 0) {
+            remainingStock = vaultRemaining;
+          }
+        } catch {
+          // Fall back to decrementing product.stock directly below
+        }
+      }
 
       await productsCol.updateOne(
         { id: line.productId },
@@ -203,7 +209,11 @@ export async function fulfillVerifiedOrder(params: {
       }
     }
 
-    // Send credential email to buyer via configured Admin SMTP
+    // Send credential email to buyer via configured Admin SMTP + Discord alerts concurrently
+    const itemsSummary = locked.items
+      .map((i) => `${i.title} ×${i.quantity}`)
+      .join(", ");
+
     const emailResult = await sendCredentialDispatchEmail({
       settings,
       toEmail: locked.email,
@@ -215,33 +225,28 @@ export async function fulfillVerifiedOrder(params: {
       items: dispatchedForEmail,
     });
 
-    // Send Discord Sales Alert
-    const itemsSummary = locked.items
-      .map((i) => `${i.title} ×${i.quantity}`)
-      .join(", ");
-
-    const salesAlert = await sendDiscordSalesAlert({
-      settings,
-      orderId: locked.id,
-      famgatewayOrderId: locked.famgatewayOrderId,
-      utr: utr || locked.utr,
-      buyerEmail: locked.email,
-      amountInr: locked.amountInr,
-      amountUsd: locked.totalUsd,
-      itemsSummary,
-      emailSent: emailResult.sent,
-      unitsRemoved: dispatchedForEmail.length,
-    });
-
-    // Send Discord Stock Alert(s) when stock <= threshold
-    for (const alert of stockAlerts) {
-      await sendDiscordStockAlert({
+    const [salesAlert] = await Promise.all([
+      sendDiscordSalesAlert({
         settings,
-        productTitle: alert.title,
-        sku: alert.sku,
-        remainingStock: alert.remaining,
-      });
-    }
+        orderId: locked.id,
+        famgatewayOrderId: locked.famgatewayOrderId,
+        utr: utr || locked.utr,
+        buyerEmail: locked.email,
+        amountInr: locked.amountInr,
+        amountUsd: locked.totalUsd,
+        itemsSummary,
+        emailSent: emailResult.sent,
+        unitsRemoved: dispatchedForEmail.length,
+      }),
+      ...stockAlerts.map((alert) =>
+        sendDiscordStockAlert({
+          settings,
+          productTitle: alert.title,
+          sku: alert.sku,
+          remainingStock: alert.remaining,
+        })
+      ),
+    ]);
 
     const finalStatus =
       dispatchedForEmail.length > 0 && emailResult.sent

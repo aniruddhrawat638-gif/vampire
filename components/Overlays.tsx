@@ -41,6 +41,7 @@ interface PendingUpiSession {
 interface VerifiedOrderReceipt {
   orderId: string;
   famgatewayOrderId?: string;
+  status?: "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED";
   utr?: string;
   amountInr?: number;
   amountUsd?: number;
@@ -51,11 +52,20 @@ interface VerifiedOrderReceipt {
   emailError?: string;
   discordNotified?: boolean;
   discordError?: string;
+  credentialsAuthorized?: boolean;
   credentials?: RevealedCredentialItem[];
+  upiId?: string;
+  qrUrl?: string;
+  checkoutUrl?: string;
+  upiIntent?: string;
+  expiresAt?: string;
+  expiresAtIst?: string;
+  receiptToken?: string;
 }
 
 const PENDING_UPI_KEY = "vampire_pending_upi_v1";
 const VERIFIED_RECEIPTS_KEY = "vampire_verified_receipts_v1";
+const CLIENT_ORDERS_KEY = "vampire_client_orders_v1";
 const ORDER_TOKENS_KEY = "vampire_order_tokens_v1";
 
 function formatCountdown(seconds: number): string {
@@ -100,12 +110,55 @@ function readStoredReceipts(): VerifiedOrderReceipt[] {
 }
 
 function appendStoredReceipt(receipt: VerifiedOrderReceipt): VerifiedOrderReceipt[] {
+  const normalized: VerifiedOrderReceipt = {
+    ...receipt,
+    status: receipt.status || "DISPATCHED",
+  };
   const existing = readStoredReceipts().filter(
-    (r) => r.orderId !== receipt.orderId
+    (r) => r.orderId !== normalized.orderId
   );
-  const next = [receipt, ...existing].slice(0, 20);
+  const next = [normalized, ...existing].slice(0, 20);
   try {
     window.localStorage.setItem(VERIFIED_RECEIPTS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+function readStoredClientOrders(): VerifiedOrderReceipt[] {
+  const legacy = readStoredReceipts().map((r) => ({
+    ...r,
+    status: (r.status || "DISPATCHED") as "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED",
+  }));
+  try {
+    const raw = window.localStorage.getItem(CLIENT_ORDERS_KEY);
+    if (!raw) return legacy;
+    const parsed = JSON.parse(raw) as VerifiedOrderReceipt[];
+    if (!Array.isArray(parsed)) return legacy;
+    const byId = new Map<string, VerifiedOrderReceipt>();
+    for (const item of parsed) {
+      byId.set(item.orderId, item);
+    }
+    for (const item of legacy) {
+      if (!byId.has(item.orderId)) byId.set(item.orderId, item);
+    }
+    return Array.from(byId.values());
+  } catch {
+    return legacy;
+  }
+}
+
+function upsertClientOrder(entry: VerifiedOrderReceipt): VerifiedOrderReceipt[] {
+  const existing = readStoredClientOrders();
+  const prev = existing.find((e) => e.orderId === entry.orderId);
+  const merged: VerifiedOrderReceipt = { ...prev, ...entry };
+  const next = [merged, ...existing.filter((e) => e.orderId !== entry.orderId)].slice(
+    0,
+    30
+  );
+  try {
+    window.localStorage.setItem(CLIENT_ORDERS_KEY, JSON.stringify(next));
   } catch {
     // ignore
   }
@@ -226,9 +279,13 @@ export function Overlays() {
   const [savedReceipts, setSavedReceipts] = useState<VerifiedOrderReceipt[]>(
     []
   );
+  const [clientOrders, setClientOrders] = useState<VerifiedOrderReceipt[]>([]);
+  const [portalLedgerFilter, setPortalLedgerFilter] = useState<
+    "ALL" | "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED"
+  >("ALL");
   const [verifyingNow, setVerifyingNow] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [revealedSecretIds, setRevealedSecretIds] = useState<
+  const [hiddenSecretIds, setHiddenSecretIds] = useState<
     Record<string, boolean>
   >({});
   const [expandedPortalOrderId, setExpandedPortalOrderId] = useState<
@@ -246,7 +303,7 @@ export function Overlays() {
   };
 
   const toggleSecret = (key: string) => {
-    setRevealedSecretIds((prev) => ({ ...prev, [key]: !prev[key] }));
+    setHiddenSecretIds((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   useEffect(() => {
@@ -328,6 +385,7 @@ export function Overlays() {
           discordNotified?: boolean;
           discordError?: string;
           verifyWarning?: string;
+          credentialsAuthorized?: boolean;
           credentials?: RevealedCredentialItem[];
           error?: string;
           order?: {
@@ -354,6 +412,7 @@ export function Overlays() {
             orderId: data.orderId || data.order?.id || orderId,
             famgatewayOrderId:
               data.famgatewayOrderId || data.order?.famgatewayOrderId,
+            status: "DISPATCHED",
             utr: data.utr,
             amountInr: data.order?.amountInr,
             amountUsd: data.order?.totalUsd,
@@ -364,15 +423,18 @@ export function Overlays() {
             emailError: data.emailError,
             discordNotified: data.discordNotified,
             discordError: data.discordError,
+            credentialsAuthorized: data.credentialsAuthorized,
             credentials: Array.isArray(data.credentials) ? data.credentials : [],
           };
 
           window.localStorage.removeItem(PENDING_UPI_KEY);
           const nextReceipts = appendStoredReceipt(receipt);
           setSavedReceipts(nextReceipts);
+          setClientOrders(upsertClientOrder(receipt));
           setPendingUpi(null);
           setExpiredSession(null);
           setVerifiedReceipt(receipt);
+          setExpandedPortalOrderId(receipt.orderId);
           clearCart();
           await refreshFromDatabase();
         } else if (
@@ -381,6 +443,20 @@ export function Overlays() {
           data.status === "FAILED"
         ) {
           window.localStorage.removeItem(PENDING_UPI_KEY);
+          setClientOrders(
+            upsertClientOrder({
+              orderId: data.order?.id || orderId,
+              famgatewayOrderId: data.order?.famgatewayOrderId,
+              status: "EXPIRED",
+              amountInr: data.order?.amountInr,
+              amountUsd: data.order?.totalUsd,
+              email: data.order?.email,
+              date: data.order?.date || new Date().toISOString().slice(0, 10),
+              itemsSummary: data.order?.items
+                ?.map((i) => `${i.title} ×${i.quantity}`)
+                .join(", "),
+            })
+          );
           setPendingUpi((prev) => {
             const snapshot: PendingUpiSession = prev || {
               orderId: data.order?.id || orderId,
@@ -429,9 +505,17 @@ export function Overlays() {
 
       const receipts = readStoredReceipts();
       setSavedReceipts(receipts);
+      setClientOrders(readStoredClientOrders());
 
       const urlParams = new URLSearchParams(window.location.search);
       const urlOrderId = (urlParams.get("order") || "").trim();
+      const urlToken = (urlParams.get("token") || "").trim();
+
+      if (urlOrderId && urlToken) {
+        saveStoredToken(urlOrderId, urlToken);
+        const cleanUrl = `${window.location.pathname}?order=${encodeURIComponent(urlOrderId)}`;
+        window.history.replaceState(null, "", cleanUrl);
+      }
 
       let savedPending: PendingUpiSession | null = null;
       try {
@@ -446,14 +530,20 @@ export function Overlays() {
       if (urlOrderId) {
         const matchedReceipt = receipts.find((r) => r.orderId === urlOrderId);
         setIsBagOpen(true);
-        if (matchedReceipt) {
+        const token =
+          urlToken ||
+          (savedPending?.orderId === urlOrderId
+            ? savedPending.receiptToken
+            : undefined) ||
+          readStoredToken(urlOrderId);
+        if (
+          matchedReceipt &&
+          matchedReceipt.credentials &&
+          matchedReceipt.credentials.length > 0
+        ) {
           setVerifiedReceipt(matchedReceipt);
           return;
         }
-        const token =
-          (savedPending?.orderId === urlOrderId
-            ? savedPending.receiptToken
-            : undefined) || readStoredToken(urlOrderId);
         if (savedPending?.orderId === urlOrderId) {
           setPendingUpi(savedPending);
           const diff = Math.max(
@@ -597,8 +687,34 @@ export function Overlays() {
         email: targetEmail,
       };
 
+      const itemsSummary = cart
+        .map((c) => {
+          const p = products.find((item) => item.id === c.productId);
+          return `${p?.title || c.productId} ×${c.quantity}`;
+        })
+        .join(", ");
+
       saveStoredToken(session.orderId, session.receiptToken);
       window.localStorage.setItem(PENDING_UPI_KEY, JSON.stringify(session));
+      setClientOrders(
+        upsertClientOrder({
+          orderId: session.orderId,
+          famgatewayOrderId: session.famgatewayOrderId,
+          receiptToken: session.receiptToken,
+          status: "PAYMENT PENDING",
+          amountInr: session.amountInr,
+          amountUsd: session.amountUsd,
+          email: targetEmail,
+          date: new Date().toISOString().slice(0, 10),
+          itemsSummary,
+          upiId: session.upiId,
+          qrUrl: session.qrUrl,
+          checkoutUrl: session.checkoutUrl,
+          upiIntent: session.upiIntent,
+          expiresAt: session.expiresAt,
+          expiresAtIst: session.expiresAtIst,
+        })
+      );
 
       setSecondsLeft(
         Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000))
@@ -681,9 +797,16 @@ export function Overlays() {
                           <p className="text-[10px] text-[#777777] mt-1 truncate">
                             {item.shortDesc}
                           </p>
-                          <span className="inline-block mt-1.5 text-[9px] uppercase tracking-[0.16em] text-[#555555]">
-                            {item.category}
-                          </span>
+                          <div className="flex items-center gap-2 mt-1.5">
+                            <span className="text-[9px] uppercase tracking-[0.16em] text-[#555555]">
+                              {item.category}
+                            </span>
+                            {item.stock <= 0 && (
+                              <span className="px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[0.14em] bg-[#932828] text-white">
+                                OUT OF STOCK
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </Link>
                     ))}
@@ -1062,7 +1185,7 @@ export function Overlays() {
                                 <span className="text-[#777777]">Password:</span>
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <span className="text-[#111111]">
-                                    {revealedSecretIds[passKey]
+                                    {!hiddenSecretIds[passKey]
                                       ? entry.unit.password || "—"
                                       : "••••••••••••"}
                                   </span>
@@ -1072,7 +1195,7 @@ export function Overlays() {
                                     className="text-[#555555] hover:text-[#111111] cursor-pointer"
                                     aria-label="Toggle password visibility"
                                   >
-                                    {revealedSecretIds[passKey] ? (
+                                    {!hiddenSecretIds[passKey] ? (
                                       <EyeOffIcon size={13} />
                                     ) : (
                                       <EyeIcon size={13} />
@@ -1125,7 +1248,7 @@ export function Overlays() {
                                   </span>
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     <span className="text-[#111111]">
-                                      {revealedSecretIds[pinKey]
+                                      {!hiddenSecretIds[pinKey]
                                         ? entry.unit.emailPasswordOrPin
                                         : "••••••••"}
                                     </span>
@@ -1135,7 +1258,7 @@ export function Overlays() {
                                       className="text-[#555555] hover:text-[#111111] cursor-pointer"
                                       aria-label="Toggle PIN visibility"
                                     >
-                                      {revealedSecretIds[pinKey] ? (
+                                      {!hiddenSecretIds[pinKey] ? (
                                         <EyeOffIcon size={13} />
                                       ) : (
                                         <EyeIcon size={13} />
@@ -1173,11 +1296,26 @@ export function Overlays() {
                       })
                     ) : (
                       <div className="bg-white border border-[#e5e5e3] p-3 text-xs text-[#555555]">
-                        Vault handover queued for manual concierge release. Quote Order ID{" "}
-                        <strong className="font-mono text-[#111111]">
-                          {verifiedReceipt.orderId}
-                        </strong>{" "}
-                        if needed.
+                        {verifiedReceipt.credentialsAuthorized === false &&
+                        verifiedReceipt.emailSent ? (
+                          <>
+                            Credentials were dispatched to{" "}
+                            <strong className="font-mono text-[#111111]">
+                              {verifiedReceipt.email || "your delivery email"}
+                            </strong>
+                            . For on-screen reveal, open this order from your
+                            original checkout browser or redirect link.
+                          </>
+                        ) : (
+                          <>
+                            Vault handover queued for manual concierge release.
+                            Quote Order ID{" "}
+                            <strong className="font-mono text-[#111111]">
+                              {verifiedReceipt.orderId}
+                            </strong>{" "}
+                            if needed.
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1249,9 +1387,9 @@ export function Overlays() {
                           {(outOfStock || exceedsStock || atMaxStock) && (
                             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#932828] mt-1">
                               {outOfStock
-                                ? "NO STOCK AVAILABLE"
+                                ? "OUT OF STOCK"
                                 : exceedsStock
-                                  ? `NO STOCK — ONLY ${product.stock} AVAILABLE`
+                                  ? `OUT OF STOCK — ONLY ${product.stock} AVAILABLE`
                                   : `MAX STOCK (${product.stock} AVAILABLE)`}
                             </p>
                           )}
@@ -1376,7 +1514,7 @@ export function Overlays() {
                       }`}
                     >
                       {hasStockIssue
-                        ? "NO STOCK — REMOVE UNAVAILABLE ITEMS"
+                        ? "OUT OF STOCK — REMOVE UNAVAILABLE ITEMS"
                         : creatingPayment
                           ? "GENERATING AUTO UPI..."
                           : "PAY VIA AUTO UPI (FAMGATEWAY)"}
@@ -1399,9 +1537,15 @@ export function Overlays() {
                 alt={selectedProduct.title}
                 fill
                 sizes="(max-width: 768px) 100vw, 380px"
-                className="object-cover"
+                className={`object-cover ${
+                  selectedProduct.stock <= 0 ? "opacity-55 grayscale-[40%]" : ""
+                }`}
               />
-              {selectedProduct.badge && (
+              {selectedProduct.stock <= 0 ? (
+                <span className="absolute top-3 left-3 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] bg-[#932828] text-white">
+                  OUT OF STOCK
+                </span>
+              ) : selectedProduct.badge ? (
                 <span
                   className={`absolute top-3 left-3 px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] ${
                     selectedProduct.badge === "1 OF 1 ARCHIVE"
@@ -1411,7 +1555,7 @@ export function Overlays() {
                 >
                   {selectedProduct.badge}
                 </span>
-              )}
+              ) : null}
             </div>
 
             <div className="p-6 sm:p-8 flex flex-col justify-between overflow-y-auto">
@@ -1480,14 +1624,23 @@ export function Overlays() {
               <div className="mt-7 pt-4 border-t border-[#ecece9] flex items-center gap-3">
                 <button
                   type="button"
+                  disabled={selectedProduct.stock <= 0}
                   onClick={() => {
-                    addToCart(selectedProduct.id, 1);
-                    setSelectedProduct(null);
-                    setIsBagOpen(true);
+                    const res = addToCart(selectedProduct.id, 1);
+                    if (res.ok) {
+                      setSelectedProduct(null);
+                      setIsBagOpen(true);
+                    }
                   }}
-                  className="flex-1 bg-[#111111] text-white py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] hover:bg-[#2a2a2a] transition-colors cursor-pointer"
+                  className={`flex-1 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] transition-colors ${
+                    selectedProduct.stock <= 0
+                      ? "bg-[#932828] text-white cursor-not-allowed"
+                      : "bg-[#111111] text-white hover:bg-[#2a2a2a] cursor-pointer"
+                  }`}
                 >
-                  ADD TO BAG
+                  {selectedProduct.stock <= 0
+                    ? "OUT OF STOCK — UNAVAILABLE"
+                    : "ADD TO BAG"}
                 </button>
               </div>
             </div>
@@ -1533,139 +1686,262 @@ export function Overlays() {
                 </span>
               </div>
 
-              <div>
-                <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-3">
-                  ACQUISITION HISTORY ({savedReceipts.length || orders.length})
-                </h3>
-                {savedReceipts.length > 0 ? (
-                  <div className="space-y-3">
-                    {savedReceipts.map((rec) => {
-                      const isExpanded = expandedPortalOrderId === rec.orderId;
-                      return (
-                        <div
-                          key={rec.orderId}
-                          className="border border-[#ecece9] p-4 text-xs space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[11px] font-semibold text-[#111111]">
-                              #{rec.orderId}
-                            </span>
-                            <span className="text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 bg-[#111111] text-white">
-                              DISPATCHED
-                            </span>
-                          </div>
-                          {rec.itemsSummary && (
-                            <div className="text-[11px] text-[#666666]">
-                              {rec.itemsSummary}
-                            </div>
-                          )}
-                          <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
-                            <span>
-                              {rec.date}
-                              {rec.utr ? ` · UTR: ${rec.utr}` : ""}
-                            </span>
-                            <span className="font-medium text-[#111111] tabular-nums">
-                              {rec.amountInr !== undefined
-                                ? `₹${rec.amountInr.toLocaleString("en-IN")}`
-                                : rec.amountUsd !== undefined
-                                  ? formatPrice(
-                                      rec.amountUsd,
-                                      currency,
-                                      false,
-                                      usdToInrRate
-                                    )
-                                  : ""}
-                            </span>
-                          </div>
-                          {rec.credentials && rec.credentials.length > 0 && (
-                            <div className="pt-2 border-t border-[#f0f0ec]">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedPortalOrderId(
-                                    isExpanded ? null : rec.orderId
-                                  )
-                                }
-                                className="text-[9.5px] uppercase tracking-[0.16em] font-semibold text-[#932828] underline underline-offset-4 cursor-pointer"
-                              >
-                                {isExpanded
-                                  ? "HIDE CREDENTIALS"
-                                  : `REVEAL CREDENTIALS (${rec.credentials.length})`}
-                              </button>
-                              {isExpanded && (
-                                <div className="mt-2.5 space-y-2">
-                                  {rec.credentials.map((entry, idx) => (
-                                    <div
-                                      key={`${rec.orderId}-${idx}`}
-                                      className="bg-[#faf9f6] border border-[#e5e5e3] p-3 font-mono text-[10.5px] space-y-1"
+              {(() => {
+                const portalEntries: VerifiedOrderReceipt[] =
+                  clientOrders.length > 0
+                    ? clientOrders
+                    : savedReceipts.length > 0
+                      ? savedReceipts
+                      : orders.map((ord) => ({
+                          orderId: ord.id,
+                          famgatewayOrderId: ord.famgatewayOrderId,
+                          status:
+                            ord.status === "PAYMENT PENDING"
+                              ? "PAYMENT PENDING"
+                              : ord.status === "EXPIRED"
+                                ? "EXPIRED"
+                                : "DISPATCHED",
+                          utr: ord.utr,
+                          amountInr: ord.amountInr,
+                          amountUsd: ord.totalUsd,
+                          email: ord.email,
+                          date: ord.date,
+                          itemsSummary: ord.items
+                            .map((i) => `${i.title} ×${i.quantity}`)
+                            .join(", "),
+                        }));
+
+                const pendingCount = portalEntries.filter(
+                  (e) => e.status === "PAYMENT PENDING"
+                ).length;
+                const dispatchedCount = portalEntries.filter(
+                  (e) => !e.status || e.status === "DISPATCHED"
+                ).length;
+                const expiredCount = portalEntries.filter(
+                  (e) => e.status === "EXPIRED"
+                ).length;
+                const visibleEntries = portalEntries.filter((e) => {
+                  const st = e.status || "DISPATCHED";
+                  if (portalLedgerFilter === "ALL") return true;
+                  return st === portalLedgerFilter;
+                });
+
+                return (
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111]">
+                        ORDER &amp; PENDING LEDGER ({portalEntries.length})
+                      </h3>
+                    </div>
+
+                    {portalEntries.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-3">
+                        {[
+                          { key: "ALL" as const, label: `ALL (${portalEntries.length})` },
+                          {
+                            key: "PAYMENT PENDING" as const,
+                            label: `PENDING (${pendingCount})`,
+                          },
+                          {
+                            key: "DISPATCHED" as const,
+                            label: `DISPATCHED (${dispatchedCount})`,
+                          },
+                          {
+                            key: "EXPIRED" as const,
+                            label: `EXPIRED (${expiredCount})`,
+                          },
+                        ].map((tabItem) => (
+                          <button
+                            key={tabItem.key}
+                            type="button"
+                            onClick={() => setPortalLedgerFilter(tabItem.key)}
+                            className={`px-2.5 py-1 text-[8.5px] font-semibold uppercase tracking-[0.14em] border cursor-pointer ${
+                              portalLedgerFilter === tabItem.key
+                                ? tabItem.key === "PAYMENT PENDING"
+                                  ? "border-[#932828] bg-[#932828] text-white"
+                                  : "border-[#111111] bg-[#111111] text-white"
+                                : "border-[#dcdcd8] bg-white text-[#666666] hover:border-[#111111]"
+                            }`}
+                          >
+                            {tabItem.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {visibleEntries.length > 0 ? (
+                      <div className="space-y-3">
+                        {visibleEntries.map((rec) => {
+                          const st = rec.status || "DISPATCHED";
+                          const isExpanded = expandedPortalOrderId === rec.orderId;
+                          return (
+                            <div
+                              key={rec.orderId}
+                              className="border border-[#ecece9] p-4 text-xs space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-[11px] font-semibold text-[#111111]">
+                                  #{rec.orderId}
+                                </span>
+                                <span
+                                  className={`text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 ${
+                                    st === "DISPATCHED"
+                                      ? "bg-[#111111] text-white"
+                                      : st === "PAYMENT PENDING"
+                                        ? "border border-[#932828] text-[#932828]"
+                                        : "bg-[#f2f1ed] text-[#666666]"
+                                  }`}
+                                >
+                                  {st}
+                                </span>
+                              </div>
+                              {rec.itemsSummary && (
+                                <div className="text-[11px] text-[#666666]">
+                                  {rec.itemsSummary}
+                                </div>
+                              )}
+                              <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
+                                <span>
+                                  {rec.date}
+                                  {rec.famgatewayOrderId
+                                    ? ` · ${rec.famgatewayOrderId}`
+                                    : ""}
+                                  {rec.utr ? ` · UTR: ${rec.utr}` : ""}
+                                </span>
+                                <span className="font-medium text-[#111111] tabular-nums">
+                                  {rec.amountInr !== undefined
+                                    ? `₹${rec.amountInr.toLocaleString("en-IN")}`
+                                    : rec.amountUsd !== undefined
+                                      ? formatPrice(
+                                          rec.amountUsd,
+                                          currency,
+                                          false,
+                                          usdToInrRate
+                                        )
+                                      : ""}
+                                </span>
+                              </div>
+
+                              {st === "PAYMENT PENDING" && (
+                                <div className="pt-2 border-t border-[#f0f0ec] flex flex-wrap items-center gap-3">
+                                  <button
+                                    type="button"
+                                    disabled={verifyingNow}
+                                    onClick={() => {
+                                      setIsAccountOpen(false);
+                                      setIsBagOpen(true);
+                                      void verifyPaymentOrder(
+                                        rec.orderId,
+                                        rec.receiptToken,
+                                        true
+                                      );
+                                    }}
+                                    className="text-[9.5px] uppercase tracking-[0.16em] font-semibold text-[#111111] underline underline-offset-4 cursor-pointer"
+                                  >
+                                    VERIFY PAYMENT &amp; REVEAL
+                                  </button>
+                                  {rec.qrUrl && rec.expiresAt && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const resumed: PendingUpiSession = {
+                                          orderId: rec.orderId,
+                                          famgatewayOrderId:
+                                            rec.famgatewayOrderId || "",
+                                          receiptToken: rec.receiptToken,
+                                          amountInr: rec.amountInr || 0,
+                                          amountUsd: rec.amountUsd || 0,
+                                          upiId: rec.upiId,
+                                          qrUrl: rec.qrUrl,
+                                          checkoutUrl: rec.checkoutUrl,
+                                          upiIntent: rec.upiIntent,
+                                          expiresAt: rec.expiresAt as string,
+                                          expiresAtIst: rec.expiresAtIst,
+                                          email: rec.email,
+                                        };
+                                        window.localStorage.setItem(
+                                          PENDING_UPI_KEY,
+                                          JSON.stringify(resumed)
+                                        );
+                                        setPendingUpi(resumed);
+                                        setSecondsLeft(
+                                          Math.max(
+                                            0,
+                                            Math.floor(
+                                              (Date.parse(resumed.expiresAt) -
+                                                Date.now()) /
+                                                1000
+                                            )
+                                          )
+                                        );
+                                        setIsAccountOpen(false);
+                                        setIsBagOpen(true);
+                                      }}
+                                      className="text-[9.5px] uppercase tracking-[0.16em] text-[#932828] underline underline-offset-4 cursor-pointer"
                                     >
-                                      <p className="font-sans font-semibold text-[10px] uppercase tracking-[0.14em] text-[#111111]">
-                                        {entry.productTitle} ({entry.unit.label})
-                                      </p>
-                                      <p>Login: {entry.unit.username || "—"}</p>
-                                      <p>Password: {entry.unit.password || "—"}</p>
-                                      {entry.unit.originalEmail && (
-                                        <p>OGE: {entry.unit.originalEmail}</p>
-                                      )}
-                                      {entry.unit.emailPasswordOrPin && (
-                                        <p>
-                                          PIN / Pass:{" "}
-                                          {entry.unit.emailPasswordOrPin}
-                                        </p>
-                                      )}
-                                      {entry.unit.backupCodes && (
-                                        <p>Notes: {entry.unit.backupCodes}</p>
-                                      )}
+                                      OPEN PAYMENT QR
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              {rec.credentials && rec.credentials.length > 0 && (
+                                <div className="pt-2 border-t border-[#f0f0ec]">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedPortalOrderId(
+                                        isExpanded ? null : rec.orderId
+                                      )
+                                    }
+                                    className="text-[9.5px] uppercase tracking-[0.16em] font-semibold text-[#932828] underline underline-offset-4 cursor-pointer"
+                                  >
+                                    {isExpanded
+                                      ? "HIDE CREDENTIALS"
+                                      : `REVEAL CREDENTIALS (${rec.credentials.length})`}
+                                  </button>
+                                  {isExpanded && (
+                                    <div className="mt-2.5 space-y-2">
+                                      {rec.credentials.map((entry, idx) => (
+                                        <div
+                                          key={`${rec.orderId}-${idx}`}
+                                          className="bg-[#faf9f6] border border-[#e5e5e3] p-3 font-mono text-[10.5px] space-y-1"
+                                        >
+                                          <p className="font-sans font-semibold text-[10px] uppercase tracking-[0.14em] text-[#111111]">
+                                            {entry.productTitle} ({entry.unit.label})
+                                          </p>
+                                          <p>Login: {entry.unit.username || "—"}</p>
+                                          <p>Password: {entry.unit.password || "—"}</p>
+                                          {entry.unit.originalEmail && (
+                                            <p>OGE: {entry.unit.originalEmail}</p>
+                                          )}
+                                          {entry.unit.emailPasswordOrPin && (
+                                            <p>
+                                              PIN / Pass:{" "}
+                                              {entry.unit.emailPasswordOrPin}
+                                            </p>
+                                          )}
+                                          {entry.unit.backupCodes && (
+                                            <p>Notes: {entry.unit.backupCodes}</p>
+                                          )}
+                                        </div>
+                                      ))}
                                     </div>
-                                  ))}
+                                  )}
                                 </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : orders.length > 0 ? (
-                  <div className="space-y-3">
-                    {orders.map((ord) => (
-                      <div
-                        key={ord.id}
-                        className="border border-[#ecece9] p-4 text-xs space-y-2"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-[11px] font-medium text-[#111111]">
-                            {ord.id}
-                          </span>
-                          <span className="text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 border border-[#111111] text-[#111111]">
-                            {ord.status}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-[#666666]">
-                          {ord.items
-                            .map((i) => `${i.title} ×${i.quantity}`)
-                            .join(", ")}
-                        </div>
-                        <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
-                          <span>{ord.date}</span>
-                          <span className="font-medium text-[#111111] tabular-nums">
-                            {formatPrice(
-                              ord.totalUsd,
-                              currency,
-                              false,
-                              usdToInrRate
-                            )}
-                          </span>
-                        </div>
+                          );
+                        })}
                       </div>
-                    ))}
+                    ) : (
+                      <p className="text-xs text-[#777777]">
+                        No orders recorded in this ledger view yet.
+                      </p>
+                    )}
                   </div>
-                ) : (
-                  <p className="text-xs text-[#777777]">
-                    No verified acquisitions in this browser session yet.
-                  </p>
-                )}
-              </div>
+                );
+              })()}
             </div>
           </div>
         </div>

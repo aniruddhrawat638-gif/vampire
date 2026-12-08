@@ -106,11 +106,11 @@ export async function sendDiscordStockAlert(params: {
     embeds: [
       {
         title: isOut
-          ? `OUT OF STOCK · ${params.productTitle}`
-          : `LOW STOCK ALERT · ${params.productTitle}`,
+          ? `OUT OF STOCK · ${params.productTitle || "Archive"}`
+          : `LOW STOCK ALERT · ${params.productTitle || "Archive"}`,
         color: isOut ? 0x932828 : 0xb45309,
         fields: [
-          { name: "SKU", value: params.sku, inline: true },
+          { name: "SKU", value: params.sku || "ARCHIVE", inline: true },
           {
             name: "Remaining Stock",
             value: `${params.remainingStock} unit(s)`,

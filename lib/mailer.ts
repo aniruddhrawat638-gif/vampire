@@ -22,6 +22,9 @@ function createSmtpTransport(settings: AdminSettings) {
     host: (settings.smtpHost || "smtp.gmail.com").trim(),
     port,
     secure,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: {
       user: settings.smtpEmail.trim(),
       pass: settings.smtpPassword,

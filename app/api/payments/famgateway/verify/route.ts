@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { connection } from "next/server";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
+import { getAuthenticatedOperator } from "@/lib/admin-auth";
 import { loadAdminSettings } from "@/lib/settings";
 import { checkFamGatewayStatus } from "@/lib/famgateway";
 import {
@@ -22,8 +23,13 @@ function isAuthorizedReceiptToken(
   return crypto.timingSafeEqual(a, b);
 }
 
-function buildFulfilledResponse(order: StoredOrderDoc, providedToken: string) {
-  const authorized = isAuthorizedReceiptToken(providedToken, order.receiptToken);
+function buildFulfilledResponse(
+  order: StoredOrderDoc,
+  providedToken: string,
+  isAdminOperator = false
+) {
+  const authorized =
+    isAdminOperator || isAuthorizedReceiptToken(providedToken, order.receiptToken);
   const credentials = authorized ? decryptOrderCredentials(order) : [];
 
   return {
@@ -76,7 +82,10 @@ export async function GET(req: NextRequest) {
   }
 
   if (order.fulfillmentState === "FULFILLED") {
-    return NextResponse.json(buildFulfilledResponse(order, token));
+    const adminAuth = token ? null : await getAuthenticatedOperator();
+    return NextResponse.json(
+      buildFulfilledResponse(order, token, Boolean(adminAuth))
+    );
   }
 
   const sessionExpiresMs = order.expiresAt
@@ -122,7 +131,10 @@ export async function GET(req: NextRequest) {
       });
 
       if (fulfilled) {
-        return NextResponse.json(buildFulfilledResponse(fulfilled, token));
+        const adminAuth = token ? null : await getAuthenticatedOperator();
+        return NextResponse.json(
+          buildFulfilledResponse(fulfilled, token, Boolean(adminAuth))
+        );
       }
     }
 

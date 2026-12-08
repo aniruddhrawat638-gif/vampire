@@ -150,25 +150,45 @@ interface RawFamGatewayStatusJson {
   error?: string;
   order_id?: string;
   amount?: string;
+  settled_amount?: string;
+  actual_paid_amount?: string;
   order_status?: string;
   payment_status?: string;
   txn_status?: string;
   tx_status?: string;
   state?: string;
-  utr?: string;
+  utr?: string | null;
+  transaction_id?: string | null;
+  sender_name?: string;
   paid_at?: string;
+  payment_time_ist?: string;
   data?: {
     order_id?: string;
     amount?: string;
+    settled_amount?: string;
+    actual_paid_amount?: string;
     order_status?: string;
     payment_status?: string;
     txn_status?: string;
     tx_status?: string;
     state?: string;
     status?: string;
-    utr?: string;
+    utr?: string | null;
+    transaction_id?: string | null;
+    sender_name?: string;
     paid_at?: string;
+    payment_time_ist?: string;
   };
+}
+
+function cleanRefToken(raw?: string | null): string | undefined {
+  const val = (raw ?? "").trim();
+  if (!val) return undefined;
+  const lower = val.toLowerCase();
+  if (lower === "null" || lower === "none" || lower === "na" || lower === "undefined") {
+    return undefined;
+  }
+  return val;
 }
 
 function normalizeStatusToken(raw?: string): FamGatewayStatusResponse["orderStatus"] | null {
@@ -244,15 +264,24 @@ function parseFamGatewayStatusJson(
     }
   }
 
-  const utrRaw = (json.data?.utr || json.utr || "").trim();
-  const hasValidUtr =
-    Boolean(utrRaw) &&
-    utrRaw.toLowerCase() !== "null" &&
-    utrRaw.toLowerCase() !== "none" &&
-    utrRaw.toLowerCase() !== "na";
+  const validUtr = cleanRefToken(json.data?.utr) || cleanRefToken(json.utr);
+  const transactionId =
+    cleanRefToken(json.data?.transaction_id) ||
+    cleanRefToken(json.transaction_id);
+  const paymentTimestamp =
+    json.data?.paid_at ||
+    json.paid_at ||
+    parseIstDateToIso(json.data?.payment_time_ist || json.payment_time_ist);
+  const hasSettlementProof = Boolean(
+    validUtr ||
+      transactionId ||
+      paymentTimestamp ||
+      cleanRefToken(json.data?.settled_amount || json.settled_amount) ||
+      cleanRefToken(json.data?.actual_paid_amount || json.actual_paid_amount)
+  );
 
-  // If explicit status is absent (or envelope status is "success") and a UTR is present, treat as paid
-  if (!orderStatus && hasValidUtr) {
+  // FamGateway verify-order.php returns status:"success" with data.transaction_id / payment_time_ist and empty utr:""
+  if (!orderStatus && hasSettlementProof) {
     orderStatus = "SUCCESS";
   }
 
@@ -266,8 +295,8 @@ function parseFamGatewayStatusJson(
   return {
     orderId: json.data?.order_id || json.order_id || fallbackOrderId,
     orderStatus,
-    utr: hasValidUtr ? utrRaw : undefined,
-    paidAt: json.data?.paid_at || json.paid_at,
+    utr: validUtr || transactionId,
+    paidAt: paymentTimestamp,
     amount: json.data?.amount || json.amount,
   };
 }
@@ -291,7 +320,6 @@ export async function checkFamGatewayStatus(params: {
     `${baseUrl}/api/verify-order.php?order_id=${encodeURIComponent(famgatewayOrderId)}`,
     `${baseUrl}/api/checkout-status.php?order_id=${encodeURIComponent(famgatewayOrderId)}`,
     `${baseUrl}/api/verify-order?order_id=${encodeURIComponent(famgatewayOrderId)}`,
-    `${baseUrl}/api/check-order-status?order_id=${encodeURIComponent(famgatewayOrderId)}`,
   ];
 
   let lastError = "Unable to verify FamGateway order status.";

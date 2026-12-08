@@ -236,12 +236,12 @@ export function ProductDetailView({ slug }: { slug: string }) {
                     product.stock <= 0 ? "text-[#932828] font-semibold" : "text-[#666666]"
                   }`}
                 >
-                  {product.stock <= 0 ? "NO STOCK" : `${product.stock} IN VAULT`}
+                  {product.stock <= 0 ? "OUT OF STOCK" : `${product.stock} IN VAULT`}
                 </span>
               </div>
               {product.stock <= 0 ? (
                 <span className="px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] bg-[#932828] text-white">
-                  NO STOCK
+                  OUT OF STOCK
                 </span>
               ) : product.badge ? (
                 <span
@@ -322,9 +322,9 @@ export function ProductDetailView({ slug }: { slug: string }) {
                     }`}
                   >
                     {isOut
-                      ? "NO STOCK — CURRENTLY UNAVAILABLE"
+                      ? "OUT OF STOCK — CURRENTLY UNAVAILABLE"
                       : isAtMax
-                        ? `NO MORE STOCK (${product.stock} IN BAG)`
+                        ? `OUT OF STOCK (${product.stock} IN BAG)`
                         : `${product.ctaLabel} — ${formatPrice(product.priceUsd, currency, false, usdToInrRate)}`}
                   </button>
 
