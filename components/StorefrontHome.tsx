@@ -333,7 +333,10 @@ export function StorefrontHome({
               className="relative aspect-[4/4.65] bg-[#141414] overflow-hidden group cursor-pointer text-left"
             >
               <Image
-                src="/images/division-gaming.jpg"
+                src={
+                  homeBanner.gamingDivisionImage ||
+                  "/images/division-gaming.jpg"
+                }
                 alt="Division 01 — Gaming Archives"
                 fill
                 sizes="(max-width: 768px) 100vw, 50vw"
@@ -370,7 +373,7 @@ export function StorefrontHome({
               className="relative aspect-[4/4.65] bg-[#140707] overflow-hidden group cursor-pointer text-left"
             >
               <Image
-                src="/images/division-ott.jpg"
+                src={homeBanner.ottDivisionImage || "/images/division-ott.jpg"}
                 alt="Division 02 — OTT and Cinema"
                 fill
                 sizes="(max-width: 768px) 100vw, 50vw"

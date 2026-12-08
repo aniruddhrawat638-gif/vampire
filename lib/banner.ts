@@ -26,6 +26,10 @@ export async function loadHomeBanner(db: Db | null): Promise<HomeBanner> {
         announcementEnabled: Boolean(doc.announcementEnabled),
         announcementText:
           doc.announcementText || DEFAULT_HOME_BANNER.announcementText,
+        gamingDivisionImage:
+          doc.gamingDivisionImage || DEFAULT_HOME_BANNER.gamingDivisionImage,
+        ottDivisionImage:
+          doc.ottDivisionImage || DEFAULT_HOME_BANNER.ottDivisionImage,
       };
     }
   }
@@ -44,6 +48,11 @@ export async function loadHomeBanner(db: Db | null): Promise<HomeBanner> {
       announcementText:
         runtimeBanner.announcementText ||
         DEFAULT_HOME_BANNER.announcementText,
+      gamingDivisionImage:
+        runtimeBanner.gamingDivisionImage ||
+        DEFAULT_HOME_BANNER.gamingDivisionImage,
+      ottDivisionImage:
+        runtimeBanner.ottDivisionImage || DEFAULT_HOME_BANNER.ottDivisionImage,
     };
   }
 
@@ -77,6 +86,12 @@ export async function saveHomeBanner(
     announcementText:
       (input.announcementText ?? current.announcementText).trim() ||
       DEFAULT_HOME_BANNER.announcementText,
+    gamingDivisionImage:
+      (input.gamingDivisionImage ?? current.gamingDivisionImage).trim() ||
+      DEFAULT_HOME_BANNER.gamingDivisionImage,
+    ottDivisionImage:
+      (input.ottDivisionImage ?? current.ottDivisionImage).trim() ||
+      DEFAULT_HOME_BANNER.ottDivisionImage,
   };
 
   writeRuntimeConfig((prev) => ({

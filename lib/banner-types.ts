@@ -6,6 +6,8 @@ export interface HomeBanner {
   heroCtaLink: string;
   announcementEnabled: boolean;
   announcementText: string;
+  gamingDivisionImage: string;
+  ottDivisionImage: string;
 }
 
 export const DEFAULT_HOME_BANNER: HomeBanner = {
@@ -17,4 +19,6 @@ export const DEFAULT_HOME_BANNER: HomeBanner = {
   announcementEnabled: false,
   announcementText:
     "VERIFIED ESCROW TRANSFER · INSTANT CREDENTIAL DISPATCH · 24/7 CONCIERGE",
+  gamingDivisionImage: "/images/division-gaming.jpg",
+  ottDivisionImage: "/images/division-ott.jpg",
 };

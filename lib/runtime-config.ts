@@ -51,6 +51,8 @@ export interface RuntimeConfigFile {
     heroCtaLink: string;
     announcementEnabled: boolean;
     announcementText: string;
+    gamingDivisionImage?: string;
+    ottDivisionImage?: string;
   } | null;
   updatedAt?: string;
 }

@@ -27,28 +27,40 @@ export function AdminBannerPanel() {
   const [announcementText, setAnnouncementText] = useState(
     homeBanner.announcementText
   );
+  const [gamingDivisionImage, setGamingDivisionImage] = useState(
+    homeBanner.gamingDivisionImage
+  );
+  const [ottDivisionImage, setOttDivisionImage] = useState(
+    homeBanner.ottDivisionImage
+  );
 
-  const [uploading, setUploading] = useState(false);
+  const [uploadingField, setUploadingField] = useState<
+    "hero" | "gaming" | "ott" | null
+  >(null);
   const [saving, setSaving] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
 
-  const handleUpload = async (file: File | undefined) => {
+  const handleUpload = async (
+    file: File | undefined,
+    field: "hero" | "gaming" | "ott",
+    onSuccess: (url: string) => void
+  ) => {
     if (!file) return;
-    setUploading(true);
+    setUploadingField(field);
     setBannerMsg(null);
     const res = await uploadImageFile(file);
-    setUploading(false);
+    setUploadingField(null);
     if (!res.url) {
       setBannerMsg({
         type: "error",
-        text: res.error || "Failed to upload banner image.",
+        text: res.error || "Failed to upload image.",
       });
       return;
     }
-    setHeroImage(res.url);
+    onSuccess(res.url);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -63,6 +75,8 @@ export function AdminBannerPanel() {
       heroCtaLink,
       announcementEnabled,
       announcementText,
+      gamingDivisionImage,
+      ottDivisionImage,
     });
     setSaving(false);
 
@@ -76,7 +90,7 @@ export function AdminBannerPanel() {
 
     setBannerMsg({
       type: "success",
-      text: "Homepage banner updated and saved. Live on / right now.",
+      text: "Homepage banner and division images updated and saved. Live on / right now.",
     });
   };
 
@@ -93,12 +107,37 @@ export function AdminBannerPanel() {
       setHeroCtaLink(res.banner.heroCtaLink);
       setAnnouncementEnabled(res.banner.announcementEnabled);
       setAnnouncementText(res.banner.announcementText);
+      setGamingDivisionImage(res.banner.gamingDivisionImage);
+      setOttDivisionImage(res.banner.ottDivisionImage);
       setBannerMsg({
         type: "success",
-        text: "Restored default Vampire Mart Vault banner.",
+        text: "Restored default Vampire Mart Vault banner and division images.",
       });
     }
   };
+
+  const divisionImageFields: Array<{
+    key: "gaming" | "ott";
+    label: string;
+    value: string;
+    setter: React.Dispatch<React.SetStateAction<string>>;
+    defaultUrl: string;
+  }> = [
+    {
+      key: "gaming",
+      label: "DIVISION 01 — GAMING ARCHIVES IMAGE",
+      value: gamingDivisionImage,
+      setter: setGamingDivisionImage,
+      defaultUrl: "/images/division-gaming.jpg",
+    },
+    {
+      key: "ott",
+      label: "DIVISION 02 — OTT & CINEMA IMAGE",
+      value: ottDivisionImage,
+      setter: setOttDivisionImage,
+      defaultUrl: "/images/division-ott.jpg",
+    },
+  ];
 
   return (
     <div className="pt-8 space-y-6">
@@ -175,6 +214,50 @@ export function AdminBannerPanel() {
               </div>
             </div>
           </div>
+
+          <div className="pt-2 space-y-2">
+            <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111]">
+              LIVE DIVISION CARD PREVIEWS
+            </h3>
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                {
+                  number: "DIVISION 01",
+                  title: "Gaming Archives",
+                  src: gamingDivisionImage || "/images/division-gaming.jpg",
+                  bg: "bg-[#141414]",
+                },
+                {
+                  number: "DIVISION 02",
+                  title: "OTT & Cinema",
+                  src: ottDivisionImage || "/images/division-ott.jpg",
+                  bg: "bg-[#140707]",
+                },
+              ].map((card) => (
+                <div
+                  key={card.number}
+                  className={`relative aspect-[4/4.65] ${card.bg} overflow-hidden border border-[#e5e5e3]`}
+                >
+                  <Image
+                    src={card.src}
+                    alt={`${card.number} — ${card.title}`}
+                    fill
+                    sizes="(max-width: 1024px) 50vw, 25vw"
+                    className="object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
+                  <div className="relative z-10 h-full p-4 flex flex-col justify-end text-white">
+                    <p className="text-[8px] uppercase tracking-[0.2em] text-white/75 mb-0.5">
+                      {card.number}
+                    </p>
+                    <p className="font-editorial text-xl leading-none">
+                      {card.title}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </section>
 
         {/* Banner Configuration Form */}
@@ -201,14 +284,14 @@ export function AdminBannerPanel() {
                 className="flex-1 border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-[11px] text-[#111111] focus:outline-none focus:border-[#111111]"
               />
               <label className="inline-flex items-center justify-center bg-white border border-[#111111] px-4 py-2 text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#111111] hover:text-white transition-colors cursor-pointer shrink-0">
-                {uploading ? "UPLOADING..." : "UPLOAD IMAGE"}
+                {uploadingField === "hero" ? "UPLOADING..." : "UPLOAD IMAGE"}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    void handleUpload(file);
+                    void handleUpload(file, "hero", setHeroImage);
                     e.target.value = "";
                   }}
                 />
@@ -293,6 +376,54 @@ export function AdminBannerPanel() {
                 className="w-full border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-xs focus:outline-none focus:border-[#111111]"
               />
             </div>
+          </div>
+
+          {/* Division 01 & Division 02 Custom Images */}
+          <div className="border-t border-[#ecece9] pt-4 space-y-4">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111]">
+              HOMEPAGE DIVISION CARDS
+            </p>
+            {divisionImageFields.map((field) => (
+              <div key={field.key} className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666]">
+                    {field.label}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => field.setter(field.defaultUrl)}
+                    className="text-[8.5px] uppercase tracking-[0.14em] text-[#666666] hover:text-[#111111] underline underline-offset-2 cursor-pointer"
+                  >
+                    Use Default
+                  </button>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    value={field.value}
+                    onChange={(e) => field.setter(e.target.value)}
+                    placeholder={field.defaultUrl}
+                    className="flex-1 border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-[11px] text-[#111111] focus:outline-none focus:border-[#111111]"
+                  />
+                  <label className="inline-flex items-center justify-center bg-white border border-[#111111] px-4 py-2 text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#111111] hover:text-white transition-colors cursor-pointer shrink-0">
+                    {uploadingField === field.key
+                      ? "UPLOADING..."
+                      : "UPLOAD IMAGE"}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        void handleUpload(file, field.key, field.setter);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            ))}
           </div>
 
           {/* Optional Top Announcement Strip */}
