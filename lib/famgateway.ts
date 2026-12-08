@@ -141,16 +141,27 @@ export async function checkFamGatewayStatus(params: {
           utr?: string;
           paid_at?: string;
         };
+        order_id?: string;
+        amount?: string;
+        order_status?: string;
+        utr?: string;
+        paid_at?: string;
       };
 
-      if (!res.ok || !json.data) {
+      if (
+        !res.ok ||
+        (!json.data &&
+          (!json.status || json.status.toLowerCase() === "error"))
+      ) {
         lastError = json.message || `FamGateway returned HTTP ${res.status}`;
         continue;
       }
 
       const rawStatus = (
-        json.data.order_status ||
-        json.data.status ||
+        json.data?.order_status ||
+        json.data?.status ||
+        json.order_status ||
+        (!json.data ? json.status : undefined) ||
         "PENDING"
       ).toUpperCase();
 
@@ -164,11 +175,11 @@ export async function checkFamGatewayStatus(params: {
       }
 
       return {
-        orderId: json.data.order_id || famgatewayOrderId,
+        orderId: json.data?.order_id || json.order_id || famgatewayOrderId,
         orderStatus,
-        utr: json.data.utr,
-        paidAt: json.data.paid_at,
-        amount: json.data.amount,
+        utr: json.data?.utr || json.utr,
+        paidAt: json.data?.paid_at || json.paid_at,
+        amount: json.data?.amount || json.amount,
       };
     } catch (err) {
       lastError = err instanceof Error ? err.message : lastError;
