@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { connection } from "next/server";
 import {
   decryptVaultUnits,
   EncryptedVaultBlob,
 } from "@/lib/crypto";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
+import { getAuthenticatedOperator } from "@/lib/admin-auth";
 
 interface VaultDoc {
   productId: string;
@@ -17,6 +19,11 @@ export async function GET(
   _req: NextRequest,
   ctx: RouteContext<"/api/products/[id]/credentials">
 ) {
+  await connection();
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { id } = await ctx.params;
   const { db, error } = await getDatabaseIfAvailable();
 
@@ -55,6 +62,10 @@ export async function POST(
   _req: NextRequest,
   ctx: RouteContext<"/api/products/[id]/credentials">
 ) {
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { id } = await ctx.params;
   const { db, error } = await getDatabaseIfAvailable();
 

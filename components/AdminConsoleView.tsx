@@ -1,15 +1,17 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { formatPrice, Product } from "@/lib/catalog";
 import { useStore } from "@/components/StoreProvider";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { Overlays } from "@/components/Overlays";
 import { AdminSettingsPanel } from "@/components/AdminSettingsPanel";
+import { AdminSecurityPanel } from "@/components/AdminSecurityPanel";
+import { AdminBannerPanel } from "@/components/AdminBannerPanel";
 import { CloseIcon } from "@/components/Icons";
 
 interface VaultMetadata {
@@ -35,7 +37,13 @@ interface DecryptedVaultUnit {
   status: "AVAILABLE" | "DISPATCHED";
 }
 
-function AdminConsoleInner() {
+export function AdminConsoleView({
+  portalBasePath,
+  operatorEmail,
+}: {
+  portalBasePath: string;
+  operatorEmail: string;
+}) {
   const {
     allProductsIncludingDrafts,
     deleteProduct,
@@ -44,22 +52,41 @@ function AdminConsoleInner() {
     orders,
     dbConnected,
     dbError,
-    refreshFromDatabase,
+    loadAdminData,
   } = useStore();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialTab =
     searchParams.get("tab") === "ledger"
       ? "ledger"
       : searchParams.get("tab") === "integrations"
         ? "integrations"
-        : "console";
+        : searchParams.get("tab") === "security"
+          ? "security"
+          : searchParams.get("tab") === "banner"
+            ? "banner"
+            : "console";
 
-  const [tab, setTab] = useState<"console" | "ledger" | "integrations">(initialTab);
+  const [tab, setTab] = useState<
+    "console" | "banner" | "ledger" | "integrations" | "security"
+  >(initialTab);
   const [inspectProduct, setInspectProduct] = useState<Product | null>(null);
   const [vaultMeta, setVaultMeta] = useState<VaultMetadata | null>(null);
-  const [decryptedUnits, setDecryptedUnits] = useState<DecryptedVaultUnit[] | null>(null);
+  const [decryptedUnits, setDecryptedUnits] = useState<
+    DecryptedVaultUnit[] | null
+  >(null);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [vaultLoading, setVaultLoading] = useState(false);
+
+  useEffect(() => {
+    void loadAdminData();
+  }, [loadAdminData]);
+
+  const handleSignOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    router.replace(`${portalBasePath}/login`);
+    router.refresh();
+  };
 
   const openVaultInspector = async (product: Product) => {
     setInspectProduct(product);
@@ -128,22 +155,23 @@ function AdminConsoleInner() {
       <Header
         activeNav="ADMIN"
         showAnnouncementBar
-        announcementText="ADMIN VAULT · MONGODB ENCRYPTED INVENTORY CONSOLE · VAMPIRE MART"
+        portalBasePath={portalBasePath}
+        onSignOut={() => void handleSignOut()}
+        announcementText={`OPERATOR SESSION: ${operatorEmail.toUpperCase()} · MONGODB + AES-256-GCM VAULT`}
       />
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 md:px-10 py-12">
-        {/* Page Header */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-8 border-b border-[#e5e5e3]">
           <div>
             <p className="text-[9px] uppercase tracking-[0.22em] text-[#888888]">
-              ADMINISTRATION &middot; MONGODB + AES-256-GCM VAULT
+              ISOLATED OPERATOR CONSOLE &middot; {operatorEmail}
             </p>
             <h1 className="font-editorial text-4xl font-normal text-[#111111] mt-1.5">
               Archive Management
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-5">
             <span
               className={`px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.16em] border ${
                 dbConnected
@@ -172,6 +200,18 @@ function AdminConsoleInner() {
 
             <button
               type="button"
+              onClick={() => setTab("banner")}
+              className={`text-[10px] uppercase tracking-[0.18em] cursor-pointer ${
+                tab === "banner"
+                  ? "text-[#111111] font-semibold underline underline-offset-8"
+                  : "text-[#777777] hover:text-[#111111]"
+              }`}
+            >
+              HOME BANNER
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTab("ledger")}
               className={`text-[10px] uppercase tracking-[0.18em] cursor-pointer ${
                 tab === "ledger"
@@ -194,8 +234,20 @@ function AdminConsoleInner() {
               INTEGRATIONS &amp; EMAIL
             </button>
 
+            <button
+              type="button"
+              onClick={() => setTab("security")}
+              className={`text-[10px] uppercase tracking-[0.18em] cursor-pointer ${
+                tab === "security"
+                  ? "text-[#111111] font-semibold underline underline-offset-8"
+                  : "text-[#777777] hover:text-[#111111]"
+              }`}
+            >
+              OPERATOR &amp; SECURITY
+            </button>
+
             <Link
-              href="/admin/new"
+              href={`${portalBasePath}/new`}
               className="text-[10px] font-semibold uppercase tracking-[0.18em] bg-[#111111] text-white px-5 py-2.5 hover:bg-[#2a2a2a] transition-colors"
             >
               + LIST NEW ACCOUNT
@@ -213,12 +265,12 @@ function AdminConsoleInner() {
               in{" "}
               <code className="font-mono bg-white px-1.5 py-0.5 border border-[#e5e5e3]">
                 .env.local
-              </code>{" "}
-              or start local <code className="font-mono">mongod</code>.
+              </code>
+              .
             </span>
             <button
               type="button"
-              onClick={() => void refreshFromDatabase()}
+              onClick={() => void loadAdminData()}
               className="text-[10px] uppercase tracking-[0.18em] font-semibold underline underline-offset-4 cursor-pointer shrink-0"
             >
               RETRY CONNECTION
@@ -292,7 +344,7 @@ function AdminConsoleInner() {
                     </span>
 
                     <Link
-                      href={`/admin/edit/${encodeURIComponent(item.id)}`}
+                      href={`${portalBasePath}/edit/${encodeURIComponent(item.id)}`}
                       className="text-[10px] uppercase tracking-[0.16em] border border-[#dcdcd8] px-3 py-1.5 text-[#111111] hover:border-[#111111] transition-colors"
                     >
                       EDIT
@@ -331,8 +383,12 @@ function AdminConsoleInner() {
               ))}
             </div>
           </div>
+        ) : tab === "banner" ? (
+          <AdminBannerPanel />
         ) : tab === "integrations" ? (
-          <AdminSettingsPanel />
+          <AdminSettingsPanel onSaved={() => void loadAdminData()} />
+        ) : tab === "security" ? (
+          <AdminSecurityPanel />
         ) : (
           <div className="pt-8">
             <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
@@ -399,7 +455,6 @@ function AdminConsoleInner() {
         )}
       </main>
 
-      {/* Vault Inspector Modal */}
       {inspectProduct && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-lg border border-[#e5e5e3] p-6 sm:p-8 max-h-[88vh] overflow-y-auto">
@@ -537,13 +592,5 @@ function AdminConsoleInner() {
       <Footer />
       <Overlays />
     </div>
-  );
-}
-
-export default function AdminConsolePage() {
-  return (
-    <Suspense fallback={<div className="min-h-screen bg-white" />}>
-      <AdminConsoleInner />
-    </Suspense>
   );
 }

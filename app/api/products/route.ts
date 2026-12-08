@@ -18,6 +18,7 @@ import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { ensureSeedProducts } from "@/lib/db-seed";
 import { loadAdminSettings } from "@/lib/settings";
 import { sendDiscordDropAlert } from "@/lib/discord";
+import { getAuthenticatedOperator } from "@/lib/admin-auth";
 
 const PLATFORM_IMAGE_MAP: Record<string, string> = {
   Valorant: "/images/division-gaming.jpg",
@@ -34,7 +35,9 @@ const PLATFORM_IMAGE_MAP: Record<string, string> = {
 export async function GET(req: NextRequest) {
   await connection();
 
-  const includeDrafts = req.nextUrl.searchParams.get("includeDrafts") === "1";
+  const wantsDrafts = req.nextUrl.searchParams.get("includeDrafts") === "1";
+  const auth = wantsDrafts ? await getAuthenticatedOperator() : null;
+  const includeDrafts = Boolean(wantsDrafts && auth);
   const { db, error } = await getDatabaseIfAvailable();
 
   if (!db) {
@@ -116,6 +119,11 @@ function normalizeUnits(
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   let body: CreateProductBody;
   try {
     body = (await req.json()) as CreateProductBody;

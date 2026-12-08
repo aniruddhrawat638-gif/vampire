@@ -4,8 +4,18 @@ import {
   EncryptedVaultBlob,
   encryptSecretString,
 } from "@/lib/crypto";
+import {
+  decryptRuntimeSecret,
+  encryptRuntimeSecret,
+  getConfiguredMongoDbName,
+  getConfiguredMongoUri,
+  readRuntimeConfig,
+  writeRuntimeConfig,
+} from "@/lib/runtime-config";
 
 export interface AdminSettings {
+  mongodbUri: string;
+  mongodbDb: string;
   famgatewayBaseUrl: string;
   famgatewayApiKey: string;
   usdToInrRate: number;
@@ -40,21 +50,61 @@ interface StoredAdminSettingsDoc {
 }
 
 export function getDefaultSettings(): AdminSettings {
+  const cfg = readRuntimeConfig();
+
+  let runtimeFamKey = "";
+  if (cfg.famgatewayApiKeyEncrypted) {
+    try {
+      runtimeFamKey = decryptRuntimeSecret(cfg.famgatewayApiKeyEncrypted);
+    } catch {
+      runtimeFamKey = "";
+    }
+  }
+
+  let runtimeSmtpPass = "";
+  if (cfg.smtpPasswordEncrypted) {
+    try {
+      runtimeSmtpPass = decryptRuntimeSecret(cfg.smtpPasswordEncrypted);
+    } catch {
+      runtimeSmtpPass = "";
+    }
+  }
+
   return {
+    mongodbUri: getConfiguredMongoUri(),
+    mongodbDb: getConfiguredMongoDbName(),
     famgatewayBaseUrl:
-      process.env.FAMGATEWAY_BASE_URL || "https://famgateway.in",
-    famgatewayApiKey: process.env.FAMGATEWAY_API_KEY || "",
-    usdToInrRate: Number(process.env.USD_TO_INR_RATE) || 84.5,
-    smtpHost: process.env.SMTP_HOST || "smtp.gmail.com",
-    smtpPort: Number(process.env.SMTP_PORT) || 465,
-    smtpSecure: process.env.SMTP_SECURE !== "false",
-    smtpEmail: process.env.SMTP_EMAIL || "",
-    smtpPassword: process.env.SMTP_PASSWORD || "",
-    senderName: process.env.SMTP_SENDER_NAME || "VAMPIRE MART",
-    discordSalesWebhookUrl: process.env.DISCORD_SALES_WEBHOOK_URL || "",
-    discordStockWebhookUrl: process.env.DISCORD_STOCK_WEBHOOK_URL || "",
-    discordDropsWebhookUrl: process.env.DISCORD_DROPS_WEBHOOK_URL || "",
-    lowStockThreshold: Number(process.env.LOW_STOCK_THRESHOLD) || 2,
+      cfg.famgatewayBaseUrl ||
+      process.env.FAMGATEWAY_BASE_URL ||
+      "https://famgateway.in",
+    famgatewayApiKey: runtimeFamKey || process.env.FAMGATEWAY_API_KEY || "",
+    usdToInrRate:
+      cfg.usdToInrRate || Number(process.env.USD_TO_INR_RATE) || 84.5,
+    smtpHost: cfg.smtpHost || process.env.SMTP_HOST || "smtp.gmail.com",
+    smtpPort: cfg.smtpPort || Number(process.env.SMTP_PORT) || 465,
+    smtpSecure:
+      cfg.smtpSecure !== undefined
+        ? cfg.smtpSecure
+        : process.env.SMTP_SECURE !== "false",
+    smtpEmail: cfg.smtpEmail ?? process.env.SMTP_EMAIL ?? "",
+    smtpPassword: runtimeSmtpPass || process.env.SMTP_PASSWORD || "",
+    senderName:
+      cfg.senderName || process.env.SMTP_SENDER_NAME || "VAMPIRE MART",
+    discordSalesWebhookUrl:
+      cfg.discordSalesWebhookUrl ??
+      process.env.DISCORD_SALES_WEBHOOK_URL ??
+      "",
+    discordStockWebhookUrl:
+      cfg.discordStockWebhookUrl ??
+      process.env.DISCORD_STOCK_WEBHOOK_URL ??
+      "",
+    discordDropsWebhookUrl:
+      cfg.discordDropsWebhookUrl ??
+      process.env.DISCORD_DROPS_WEBHOOK_URL ??
+      "",
+    lowStockThreshold:
+      cfg.lowStockThreshold ??
+      (Number(process.env.LOW_STOCK_THRESHOLD) || 2),
   };
 }
 
@@ -87,6 +137,8 @@ export async function loadAdminSettings(db: Db | null): Promise<AdminSettings> {
   }
 
   return {
+    mongodbUri: defaults.mongodbUri,
+    mongodbDb: defaults.mongodbDb,
     famgatewayBaseUrl: doc.famgatewayBaseUrl || defaults.famgatewayBaseUrl,
     famgatewayApiKey,
     usdToInrRate:
@@ -119,10 +171,20 @@ export async function loadAdminSettings(db: Db | null): Promise<AdminSettings> {
 }
 
 export async function saveAdminSettings(
-  db: Db,
+  db: Db | null,
   input: Partial<AdminSettings>
 ): Promise<AdminSettings> {
   const current = await loadAdminSettings(db);
+
+  const nextMongoUri =
+    input.mongodbUri !== undefined && input.mongodbUri.trim() !== ""
+      ? input.mongodbUri.trim()
+      : current.mongodbUri;
+
+  const nextMongoDb =
+    input.mongodbDb !== undefined && input.mongodbDb.trim() !== ""
+      ? input.mongodbDb.trim()
+      : current.mongodbDb;
 
   const nextFamKey =
     input.famgatewayApiKey !== undefined && input.famgatewayApiKey.trim() !== ""
@@ -134,46 +196,90 @@ export async function saveAdminSettings(
       ? input.smtpPassword.trim()
       : current.smtpPassword;
 
-  const doc: StoredAdminSettingsDoc = {
-    famgatewayBaseUrl: (
-      input.famgatewayBaseUrl ?? current.famgatewayBaseUrl
-    ).replace(/\/+$/, ""),
-    famgatewayApiKeyEncrypted: nextFamKey
-      ? encryptSecretString(nextFamKey)
-      : null,
-    usdToInrRate: Math.max(1, Number(input.usdToInrRate ?? current.usdToInrRate)),
-    smtpHost: (input.smtpHost ?? current.smtpHost).trim(),
-    smtpPort: Math.max(1, Number(input.smtpPort ?? current.smtpPort)),
-    smtpSecure:
-      input.smtpSecure !== undefined ? input.smtpSecure : current.smtpSecure,
-    smtpEmail: (input.smtpEmail ?? current.smtpEmail).trim(),
-    smtpPasswordEncrypted: nextSmtpPass
-      ? encryptSecretString(nextSmtpPass)
-      : null,
-    senderName: (input.senderName ?? current.senderName).trim() || "VAMPIRE MART",
-    discordSalesWebhookUrl: (
-      input.discordSalesWebhookUrl ?? current.discordSalesWebhookUrl
-    ).trim(),
-    discordStockWebhookUrl: (
-      input.discordStockWebhookUrl ?? current.discordStockWebhookUrl
-    ).trim(),
-    discordDropsWebhookUrl: (
-      input.discordDropsWebhookUrl ?? current.discordDropsWebhookUrl
-    ).trim(),
-    lowStockThreshold: Math.max(
-      0,
-      Number(input.lowStockThreshold ?? current.lowStockThreshold)
-    ),
-    updatedAt: new Date().toISOString(),
-  };
+  const nextBaseUrl = (
+    input.famgatewayBaseUrl ?? current.famgatewayBaseUrl
+  ).replace(/\/+$/, "");
+  const nextRate = Math.max(
+    1,
+    Number(input.usdToInrRate ?? current.usdToInrRate)
+  );
+  const nextSmtpHost = (input.smtpHost ?? current.smtpHost).trim();
+  const nextSmtpPort = Math.max(1, Number(input.smtpPort ?? current.smtpPort));
+  const nextSmtpSecure =
+    input.smtpSecure !== undefined ? input.smtpSecure : current.smtpSecure;
+  const nextSmtpEmail = (input.smtpEmail ?? current.smtpEmail).trim();
+  const nextSenderName =
+    (input.senderName ?? current.senderName).trim() || "VAMPIRE MART";
+  const nextSalesHook = (
+    input.discordSalesWebhookUrl ?? current.discordSalesWebhookUrl
+  ).trim();
+  const nextStockHook = (
+    input.discordStockWebhookUrl ?? current.discordStockWebhookUrl
+  ).trim();
+  const nextDropsHook = (
+    input.discordDropsWebhookUrl ?? current.discordDropsWebhookUrl
+  ).trim();
+  const nextThreshold = Math.max(
+    0,
+    Number(input.lowStockThreshold ?? current.lowStockThreshold)
+  );
 
-  await db
-    .collection("admin_settings")
-    .updateOne(
-      { _id: "global" as unknown as never },
-      { $set: doc },
-      { upsert: true }
-    );
+  // Always persist locally in encrypted .vampire-runtime.json so MongoDB & keys survive fresh repo copies
+  writeRuntimeConfig((prev) => ({
+    ...prev,
+    mongodbUriEncrypted: nextMongoUri
+      ? encryptRuntimeSecret(nextMongoUri)
+      : null,
+    mongodbDb: nextMongoDb,
+    famgatewayBaseUrl: nextBaseUrl,
+    famgatewayApiKeyEncrypted: nextFamKey
+      ? encryptRuntimeSecret(nextFamKey)
+      : null,
+    usdToInrRate: nextRate,
+    smtpHost: nextSmtpHost,
+    smtpPort: nextSmtpPort,
+    smtpSecure: nextSmtpSecure,
+    smtpEmail: nextSmtpEmail,
+    smtpPasswordEncrypted: nextSmtpPass
+      ? encryptRuntimeSecret(nextSmtpPass)
+      : null,
+    senderName: nextSenderName,
+    discordSalesWebhookUrl: nextSalesHook,
+    discordStockWebhookUrl: nextStockHook,
+    discordDropsWebhookUrl: nextDropsHook,
+    lowStockThreshold: nextThreshold,
+  }));
+
+  if (db) {
+    const doc: StoredAdminSettingsDoc = {
+      famgatewayBaseUrl: nextBaseUrl,
+      famgatewayApiKeyEncrypted: nextFamKey
+        ? encryptSecretString(nextFamKey)
+        : null,
+      usdToInrRate: nextRate,
+      smtpHost: nextSmtpHost,
+      smtpPort: nextSmtpPort,
+      smtpSecure: nextSmtpSecure,
+      smtpEmail: nextSmtpEmail,
+      smtpPasswordEncrypted: nextSmtpPass
+        ? encryptSecretString(nextSmtpPass)
+        : null,
+      senderName: nextSenderName,
+      discordSalesWebhookUrl: nextSalesHook,
+      discordStockWebhookUrl: nextStockHook,
+      discordDropsWebhookUrl: nextDropsHook,
+      lowStockThreshold: nextThreshold,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db
+      .collection("admin_settings")
+      .updateOne(
+        { _id: "global" as unknown as never },
+        { $set: doc },
+        { upsert: true }
+      );
+  }
 
   return loadAdminSettings(db);
 }

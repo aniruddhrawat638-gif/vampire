@@ -13,6 +13,7 @@ import {
   VaultCredentialUnit,
 } from "@/lib/crypto";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
+import { getAuthenticatedOperator } from "@/lib/admin-auth";
 
 export async function GET(
   _req: NextRequest,
@@ -35,6 +36,13 @@ export async function GET(
 
   if (!product) {
     return NextResponse.json({ error: "Product not found." }, { status: 404 });
+  }
+
+  if (product.status === "draft") {
+    const auth = await getAuthenticatedOperator();
+    if (!auth) {
+      return NextResponse.json({ error: "Product not found." }, { status: 404 });
+    }
   }
 
   return NextResponse.json({ product });
@@ -92,6 +100,10 @@ export async function PUT(
   req: NextRequest,
   ctx: RouteContext<"/api/products/[id]">
 ) {
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { id } = await ctx.params;
   const { db, error } = await getDatabaseIfAvailable();
 
@@ -248,6 +260,10 @@ export async function DELETE(
   _req: NextRequest,
   ctx: RouteContext<"/api/products/[id]">
 ) {
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { id } = await ctx.params;
   const { db, error } = await getDatabaseIfAvailable();
 
@@ -268,6 +284,10 @@ export async function PATCH(
   req: NextRequest,
   ctx: RouteContext<"/api/products/[id]">
 ) {
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { id } = await ctx.params;
   const { db, error } = await getDatabaseIfAvailable();
 

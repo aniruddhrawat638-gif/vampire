@@ -4,6 +4,9 @@ import React, { useEffect, useState } from "react";
 import { EyeIcon, EyeOffIcon } from "@/components/Icons";
 
 interface PublicSettings {
+  hasMongodbUri: boolean;
+  mongodbUriPreview: string;
+  mongodbDb: string;
   famgatewayBaseUrl: string;
   hasFamgatewayApiKey: boolean;
   famgatewayApiKeyPreview: string;
@@ -20,11 +23,22 @@ interface PublicSettings {
   lowStockThreshold: number;
 }
 
-export function AdminSettingsPanel() {
+export function AdminSettingsPanel({
+  onSaved,
+}: {
+  onSaved?: () => void;
+}) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [testingMongo, setTestingMongo] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
   const [testingDiscord, setTestingDiscord] = useState(false);
+
+  const [mongodbUri, setMongodbUri] = useState("");
+  const [hasMongoUri, setHasMongoUri] = useState(false);
+  const [mongoPreview, setMongoPreview] = useState("");
+  const [showMongoUri, setShowMongoUri] = useState(false);
+  const [mongodbDb, setMongodbDb] = useState("vampire_mart");
 
   const [famgatewayBaseUrl, setFamgatewayBaseUrl] = useState("https://famgateway.in");
   const [famgatewayApiKey, setFamgatewayApiKey] = useState("");
@@ -66,6 +80,9 @@ export function AdminSettingsPanel() {
         const data = (await res.json()) as { settings?: PublicSettings };
         if (!active || !data.settings) return;
         const s = data.settings;
+        setHasMongoUri(s.hasMongodbUri);
+        setMongoPreview(s.mongodbUriPreview);
+        setMongodbDb(s.mongodbDb);
         setFamgatewayBaseUrl(s.famgatewayBaseUrl);
         setHasFamKey(s.hasFamgatewayApiKey);
         setFamKeyPreview(s.famgatewayApiKeyPreview);
@@ -103,6 +120,8 @@ export function AdminSettingsPanel() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          mongodbUri: mongodbUri.trim() || undefined,
+          mongodbDb: mongodbDb.trim() || "vampire_mart",
           famgatewayBaseUrl,
           famgatewayApiKey: famgatewayApiKey.trim() || undefined,
           usdToInrRate: Number(usdToInrRate) || 84.5,
@@ -120,31 +139,76 @@ export function AdminSettingsPanel() {
       });
       const data = (await res.json()) as {
         saved?: boolean;
+        dbConnected?: boolean;
+        dbError?: string | null;
         settings?: PublicSettings;
         error?: string;
       };
       if (!res.ok || !data.saved) {
         setBanner({
           type: "error",
-          text: data.error || "Failed to save integration settings to MongoDB.",
+          text: data.error || "Failed to save integration settings.",
         });
         return;
       }
       if (data.settings) {
+        setHasMongoUri(data.settings.hasMongodbUri);
+        setMongoPreview(data.settings.mongodbUriPreview);
+        setMongodbDb(data.settings.mongodbDb);
         setHasFamKey(data.settings.hasFamgatewayApiKey);
         setFamKeyPreview(data.settings.famgatewayApiKeyPreview);
         setHasSmtpPass(data.settings.hasSmtpPassword);
       }
+      setMongodbUri("");
       setFamgatewayApiKey("");
       setSmtpPassword("");
+
+      if (onSaved) onSaved();
+
       setBanner({
-        type: "success",
-        text: "Settings saved to MongoDB. API key and SMTP password are encrypted with AES-256-GCM.",
+        type: data.dbConnected ? "success" : "error",
+        text: data.dbConnected
+          ? "All API keys & MongoDB settings encrypted (AES-256-GCM) and synced with MongoDB."
+          : `Saved encrypted config locally, but MongoDB failed to connect (${
+              data.dbError || "check URI & Atlas IP whitelist"
+            }).`,
       });
     } catch {
       setBanner({ type: "error", text: "Network error while saving settings." });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestMongo = async () => {
+    setTestingMongo(true);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "test-mongodb",
+          mongodbUri: mongodbUri.trim() || undefined,
+          mongodbDb: mongodbDb.trim() || "vampire_mart",
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        setBanner({
+          type: "error",
+          text: data.error || "MongoDB connection test failed.",
+        });
+      } else {
+        setBanner({
+          type: "success",
+          text: data.message || "MongoDB connection succeeded.",
+        });
+      }
+    } catch {
+      setBanner({ type: "error", text: "Failed to test MongoDB connection." });
+    } finally {
+      setTestingMongo(false);
     }
   };
 
@@ -216,7 +280,7 @@ export function AdminSettingsPanel() {
   }
 
   return (
-    <form onSubmit={(e) => void handleSave(e)} className="pt-8 space-y-8">
+    <form onSubmit={(e) => void handleSave(e)} className="pt-8 space-y-6">
       {banner && (
         <div
           className={`border px-5 py-3.5 text-xs ${
@@ -228,6 +292,76 @@ export function AdminSettingsPanel() {
           {banner.text}
         </div>
       )}
+
+      {/* Database Configuration Card (Turnkey Client Setup) */}
+      <section className="border border-[#e5e5e3] bg-[#faf9f6] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-editorial text-2xl text-[#111111]">
+              MongoDB Database Connection
+            </h2>
+            <p className="text-[11px] text-[#777777] mt-0.5">
+              Configure your MongoDB Atlas or local URI directly from Admin without editing{" "}
+              <code className="font-mono">.env</code> files.
+            </p>
+          </div>
+          <span className="text-[8.5px] uppercase tracking-[0.16em] px-2.5 py-1 bg-white border border-[#dcdcd8] text-[#444444]">
+            {hasMongoUri ? "URI CONFIGURED" : "NOT SET"}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div className="lg:col-span-7">
+            <label className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-1.5">
+              MONGODB URI (AES-256 ENCRYPTED)
+            </label>
+            <div className="relative flex items-center border border-[#dcdcd8] bg-white focus-within:border-[#111111]">
+              <input
+                type={showMongoUri ? "text" : "password"}
+                value={mongodbUri}
+                onChange={(e) => setMongodbUri(e.target.value)}
+                placeholder={
+                  hasMongoUri
+                    ? `Saved (${mongoPreview}) — leave blank to keep`
+                    : "mongodb+srv://user:pass@cluster.mongodb.net/?retryWrites=true&w=majority"
+                }
+                className="w-full px-3 py-2 font-mono text-xs bg-transparent focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowMongoUri((v) => !v)}
+                className="px-2.5 text-[#666666] hover:text-[#111111] cursor-pointer"
+                aria-label="Toggle MongoDB URI visibility"
+              >
+                {showMongoUri ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-3">
+            <label className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-1.5">
+              DATABASE NAME
+            </label>
+            <input
+              type="text"
+              value={mongodbDb}
+              onChange={(e) => setMongodbDb(e.target.value)}
+              className="w-full border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-xs focus:outline-none focus:border-[#111111]"
+            />
+          </div>
+
+          <div className="lg:col-span-2">
+            <button
+              type="button"
+              disabled={testingMongo}
+              onClick={() => void handleTestMongo()}
+              className="w-full border border-[#111111] bg-white py-2 px-3 text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#111111] hover:text-white transition-colors cursor-pointer"
+            >
+              {testingMongo ? "TESTING..." : "TEST MONGODB"}
+            </button>
+          </div>
+        </div>
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* 1. FamGateway Auto UPI */}
@@ -308,7 +442,7 @@ export function AdminSettingsPanel() {
           </div>
         </section>
 
-        {/* 2. Auto Email Dispatch (Sender Email & Password) */}
+        {/* 2. Auto Email Dispatch */}
         <section className="border border-[#e5e5e3] bg-[#faf9f6] p-6 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="font-editorial text-2xl text-[#111111]">
@@ -497,7 +631,7 @@ export function AdminSettingsPanel() {
           disabled={saving}
           className="bg-[#111111] text-white px-8 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] hover:bg-[#2a2a2a] disabled:opacity-50 transition-colors cursor-pointer"
         >
-          {saving ? "ENCRYPTING & SAVING..." : "SAVE ALL INTEGRATIONS TO MONGODB"}
+          {saving ? "ENCRYPTING & SAVING..." : "SAVE ALL INTEGRATIONS"}
         </button>
       </div>
     </form>

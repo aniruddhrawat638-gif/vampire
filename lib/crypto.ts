@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { getOrCreateVaultMasterKey } from "@/lib/runtime-config";
 
 export interface VaultCredentials {
   username: string;
@@ -23,15 +24,7 @@ export interface EncryptedVaultBlob {
 }
 
 function getEncryptionKey(): Buffer {
-  const raw =
-    process.env.VAULT_ENCRYPTION_KEY ||
-    "vampire-mart-dev-fallback-vault-key-change-in-production";
-
-  if (/^[0-9a-fA-F]{64}$/.test(raw.trim())) {
-    return Buffer.from(raw.trim(), "hex");
-  }
-
-  return crypto.createHash("sha256").update(raw, "utf8").digest();
+  return getOrCreateVaultMasterKey();
 }
 
 export function getKeyFingerprint(): string {

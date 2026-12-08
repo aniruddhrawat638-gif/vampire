@@ -22,6 +22,7 @@ export function StorefrontHome({
 }) {
   const {
     products,
+    homeBanner,
     currency,
     addToCart,
     setIsBagOpen,
@@ -246,11 +247,31 @@ export function StorefrontHome({
   const progressPercent =
     maxSlide > 0 ? Math.min(100, ((activeSlide + 1) / (maxSlide + 1)) * 100) : 100;
 
+  const handleHeroCta = () => {
+    const target = (homeBanner.heroCtaLink || "#catalogue").trim();
+    if (target === "#catalogue") {
+      scrollToCatalogue("NEW DROPS");
+      return;
+    }
+    if (target.startsWith("#")) {
+      const el = document.getElementById(target.slice(1));
+      if (el) el.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    if (target.startsWith("http://") || target.startsWith("https://")) {
+      window.open(target, "_blank", "noopener,noreferrer");
+      return;
+    }
+    router.push(target);
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#111111]">
       <Header
         activeNav={activeFilter === "ALL" ? null : activeFilter}
         onSelectCategory={(filter) => scrollToCatalogue(filter)}
+        showAnnouncementBar={homeBanner.announcementEnabled}
+        announcementText={homeBanner.announcementText}
       />
 
       <main className="flex-1">
@@ -261,8 +282,8 @@ export function StorefrontHome({
         >
           <div ref={heroBgRef} className="absolute inset-0">
             <Image
-              src="/images/hero-vault.jpg"
-              alt="The Vault — Matte Black Controller Archive"
+              src={homeBanner.heroImage || "/images/hero-vault.jpg"}
+              alt={homeBanner.heroTitle || "The Vault"}
               fill
               priority
               sizes="100vw"
@@ -275,16 +296,21 @@ export function StorefrontHome({
             ref={heroTextRef}
             className="relative z-10 h-full max-w-[1440px] mx-auto px-6 md:px-10 flex flex-col justify-end pb-12 md:pb-16"
           >
+            {homeBanner.heroEyebrow && (
+              <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-white/80 mb-2">
+                {homeBanner.heroEyebrow}
+              </p>
+            )}
             <h1 className="font-editorial text-[44px] sm:text-[54px] md:text-[60px] font-normal text-white leading-[1.02] tracking-[-0.01em]">
-              The Vault
+              {homeBanner.heroTitle || "The Vault"}
             </h1>
             <div className="mt-5">
               <button
                 type="button"
-                onClick={() => scrollToCatalogue("NEW DROPS")}
+                onClick={handleHeroCta}
                 className="bg-white text-[#111111] px-7 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] hover:bg-[#ecece9] transition-colors cursor-pointer"
               >
-                EXPLORE NEW DROPS
+                {homeBanner.heroCtaText || "EXPLORE NEW DROPS"}
               </button>
             </div>
           </div>

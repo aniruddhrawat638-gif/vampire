@@ -31,9 +31,9 @@ const PRESET_GALLERY = [
   { label: "Vault Box", url: "/images/vault-box.jpg" },
 ];
 
-function createEmptyUnit(index: number): CredentialUnitInput {
+function createEmptyUnit(index: number, uniqueSuffix?: string): CredentialUnitInput {
   return {
-    id: `unit-${Date.now()}-${index}`,
+    id: uniqueSuffix ? `unit-${uniqueSuffix}-${index}` : `unit-${index}`,
     label: `Unit #${String(index).padStart(2, "0")}`,
     username: "",
     password: "",
@@ -47,11 +47,13 @@ function createEmptyUnit(index: number): CredentialUnitInput {
 interface AdminAccountFormProps {
   mode: "create" | "edit";
   existingProduct?: Product | null;
+  portalBasePath: string;
 }
 
 export function AdminAccountForm({
   mode,
   existingProduct = null,
+  portalBasePath,
 }: AdminAccountFormProps) {
   const {
     createVaultListing,
@@ -59,7 +61,12 @@ export function AdminAccountForm({
     dbConnected,
     dbError,
     allProductsIncludingDrafts,
+    loadAdminData,
   } = useStore();
+
+  useEffect(() => {
+    void loadAdminData();
+  }, [loadAdminData]);
 
   const nextSkuNumber = useMemo(() => {
     if (mode === "edit" && existingProduct) {
@@ -261,7 +268,10 @@ export function AdminAccountForm({
   };
 
   const addCredentialUnit = () => {
-    setCredentialUnits((prev) => [...prev, createEmptyUnit(prev.length + 1)]);
+    setCredentialUnits((prev) => [
+      ...prev,
+      createEmptyUnit(prev.length + 1, String(Date.now())),
+    ]);
   };
 
   const removeCredentialUnit = (unitId: string) => {
@@ -387,6 +397,7 @@ export function AdminAccountForm({
       <Header
         activeNav="ADMIN"
         showAnnouncementBar
+        portalBasePath={portalBasePath}
         announcementText={
           mode === "edit"
             ? "ADMIN VAULT · EDIT ARCHIVE & ROTATE CREDENTIALS · VAMPIRE MART"
@@ -396,7 +407,7 @@ export function AdminAccountForm({
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 md:px-10 pt-8 pb-20">
         <Link
-          href="/admin"
+          href={portalBasePath}
           className="inline-flex items-center gap-2 text-[9.5px] font-medium uppercase tracking-[0.18em] text-[#666666] hover:text-[#111111] transition-colors"
         >
           <ArrowLeftIcon size={12} />

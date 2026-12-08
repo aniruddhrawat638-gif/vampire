@@ -18,6 +18,8 @@ interface HeaderProps {
   onSelectCategory?: (filter: "ALL" | "GAMING" | "OTT" | "NEW DROPS") => void;
   showAnnouncementBar?: boolean;
   announcementText?: string;
+  portalBasePath?: string;
+  onSignOut?: () => void;
 }
 
 export function Header({
@@ -25,6 +27,8 @@ export function Header({
   onSelectCategory,
   showAnnouncementBar = false,
   announcementText = "VERIFIED ESCROW TRANSFER · INSTANT CREDENTIAL DISPATCH · 24/7 CONCIERGE",
+  portalBasePath,
+  onSignOut,
 }: HeaderProps) {
   const {
     cartCount,
@@ -74,7 +78,7 @@ export function Header({
         </div>
       )}
       <div className="max-w-[1440px] mx-auto px-5 md:px-10 h-16 grid grid-cols-3 items-center">
-        {/* Left Navigation */}
+        {/* Left Navigation (Public storefront links only; Admin Console link only inside authenticated portal) */}
         <nav className="hidden lg:flex items-center gap-5 xl:gap-6" aria-label="Primary">
           <Link
             href="/products"
@@ -119,16 +123,18 @@ export function Header({
           >
             OTT
           </button>
-          <Link
-            href="/admin"
-            className={`${navLinkBase} ${
-              pathname?.startsWith("/admin") || activeNav === "ADMIN"
-                ? "text-[#111111] underline underline-offset-4"
-                : "text-[#555555] hover:text-[#111111]"
-            }`}
-          >
-            ADMIN
-          </Link>
+          {portalBasePath && (
+            <Link
+              href={portalBasePath}
+              className={`${navLinkBase} ${
+                activeNav === "ADMIN"
+                  ? "text-[#111111] underline underline-offset-4"
+                  : "text-[#555555] hover:text-[#111111]"
+              }`}
+            >
+              CONSOLE
+            </Link>
+          )}
         </nav>
 
         {/* Mobile Menu Trigger */}
@@ -171,59 +177,69 @@ export function Header({
                   onClick={() => setCurrencyMenuOpen(false)}
                 />
                 <div className="absolute right-0 mt-2 w-28 bg-white border border-[#e5e5e3] shadow-sm z-20 py-1">
-                  {(Object.keys(CURRENCY_CONFIG) as CurrencyCode[]).map(
-                    (code) => (
-                      <button
-                        key={code}
-                        type="button"
-                        onClick={() => {
-                          setCurrency(code);
-                          setCurrencyMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-3 py-1.5 text-[10px] tracking-[0.16em] uppercase cursor-pointer transition-colors ${
-                          currency === code
-                            ? "bg-[#111111] text-white"
-                            : "text-[#333333] hover:bg-[#f5f4f1]"
-                        }`}
-                      >
-                        {CURRENCY_CONFIG[code].label}
-                      </button>
-                    ),
-                  )}
+                  {(Object.keys(CURRENCY_CONFIG) as CurrencyCode[]).map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => {
+                        setCurrency(code);
+                        setCurrencyMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-1.5 text-[10px] tracking-[0.16em] uppercase cursor-pointer transition-colors ${
+                        currency === code
+                          ? "bg-[#111111] text-white"
+                          : "text-[#333333] hover:bg-[#f5f4f1]"
+                      }`}
+                    >
+                      {CURRENCY_CONFIG[code].label}
+                    </button>
+                  ))}
                 </div>
               </>
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsSearchOpen(true)}
-            className="text-[#111111] hover:opacity-65 transition-opacity cursor-pointer"
-            aria-label="Search archive"
-          >
-            <SearchIcon size={15} />
-          </button>
+          {onSignOut ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="text-[10px] font-medium uppercase tracking-[0.16em] text-[#932828] hover:underline underline-offset-4 cursor-pointer"
+            >
+              SIGN OUT
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsSearchOpen(true)}
+                className="text-[#111111] hover:opacity-65 transition-opacity cursor-pointer"
+                aria-label="Search archive"
+              >
+                <SearchIcon size={15} />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setIsAccountOpen(true)}
-            className="text-[#111111] hover:opacity-65 transition-opacity cursor-pointer"
-            aria-label="Client account"
-          >
-            <UserIcon size={15} />
-          </button>
+              <button
+                type="button"
+                onClick={() => setIsAccountOpen(true)}
+                className="text-[#111111] hover:opacity-65 transition-opacity cursor-pointer"
+                aria-label="Client account"
+              >
+                <UserIcon size={15} />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setIsBagOpen(true)}
-            className="flex items-center gap-1.5 text-[#111111] hover:opacity-75 transition-opacity cursor-pointer"
-            aria-label={`Shopping bag with ${cartCount} items`}
-          >
-            <BagIcon size={15} />
-            <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-[#111111] text-white text-[9px] font-semibold tabular-nums">
-              {cartCount}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setIsBagOpen(true)}
+                className="flex items-center gap-1.5 text-[#111111] hover:opacity-75 transition-opacity cursor-pointer"
+                aria-label={`Shopping bag with ${cartCount} items`}
+              >
+                <BagIcon size={15} />
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-[#111111] text-white text-[9px] font-semibold tabular-nums">
+                  {cartCount}
+                </span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -259,13 +275,15 @@ export function Header({
             >
               OTT
             </button>
-            <Link
-              href="/admin"
-              onClick={() => setMobileMenuOpen(false)}
-              className="text-left text-[11px] font-medium uppercase tracking-[0.18em] text-[#111111]"
-            >
-              ADMIN
-            </Link>
+            {portalBasePath && (
+              <Link
+                href={portalBasePath}
+                onClick={() => setMobileMenuOpen(false)}
+                className="text-left text-[11px] font-medium uppercase tracking-[0.18em] text-[#111111]"
+              >
+                CONSOLE
+              </Link>
+            )}
           </div>
           <div className="pt-3 border-t border-[#ecece9] flex items-center gap-3">
             <span className="text-[10px] uppercase tracking-[0.16em] text-[#777777]">

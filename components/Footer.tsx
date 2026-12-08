@@ -158,17 +158,12 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
 
           <div>
             <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
-              ADMINISTRATION
+              ESCROW &amp; SUPPORT
             </h3>
             <ul className="space-y-2">
               <li>
-                <Link href="/admin" className={linkClass}>
-                  Admin Console
-                </Link>
-              </li>
-              <li>
-                <Link href="/admin?tab=ledger" className={linkClass}>
-                  Inventory Ledger
+                <Link href="/products" className={linkClass}>
+                  Complete Archive
                 </Link>
               </li>
               <li>

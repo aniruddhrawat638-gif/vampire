@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connection } from "next/server";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
+import { getAuthenticatedOperator } from "@/lib/admin-auth";
 
 export async function GET() {
   await connection();
-  const { db } = await getDatabaseIfAvailable();
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
 
+  const { db } = await getDatabaseIfAvailable();
   if (!db) {
     return NextResponse.json({ orders: [], dbConnected: false });
   }
@@ -20,6 +25,11 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await getAuthenticatedOperator();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const body = (await req.json()) as {
     id: string;
     date: string;

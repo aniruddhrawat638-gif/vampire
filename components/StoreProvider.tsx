@@ -17,6 +17,7 @@ import {
   Product,
   RegionType,
 } from "@/lib/catalog";
+import { DEFAULT_HOME_BANNER, HomeBanner } from "@/lib/banner-types";
 
 export interface CartItem {
   productId: string;
@@ -80,14 +81,20 @@ interface PersistedState {
   cart: CartItem[];
   currency: CurrencyCode;
   orders: OrderRecord[];
+  homeBanner: HomeBanner;
 }
 
 interface StoreContextValue {
   products: Product[];
   allProductsIncludingDrafts: Product[];
+  homeBanner: HomeBanner;
+  saveHomeBanner: (
+    banner: Partial<HomeBanner> & { reset?: boolean }
+  ) => Promise<{ ok: boolean; banner?: HomeBanner; error?: string }>;
   dbConnected: boolean | null;
   dbError: string | null;
   refreshFromDatabase: () => Promise<void>;
+  loadAdminData: () => Promise<void>;
   createVaultListing: (
     payload: CreateListingPayload
   ) => Promise<{
@@ -140,33 +147,17 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 
 const DEFAULT_CART: CartItem[] = [];
 
-const DEFAULT_ORDERS: OrderRecord[] = [
-  {
-    id: "VM-2026-8841",
-    date: "2026-12-05",
-    items: [{ title: "Netflix", priceUsd: 145, quantity: 1 }],
-    totalUsd: 145,
-    status: "DISPATCHED",
-    email: "client@vampiremart.archive",
-  },
-  {
-    id: "VM-2026-8790",
-    date: "2026-12-01",
-    items: [{ title: "Radiant Archive #042", priceUsd: 680, quantity: 1 }],
-    totalUsd: 680,
-    status: "HANDOVER PENDING",
-    email: "client@vampiremart.archive",
-  },
-];
+const DEFAULT_ORDERS: OrderRecord[] = [];
 
 const DEFAULT_STATE: PersistedState = {
   products: INITIAL_PRODUCTS,
   cart: DEFAULT_CART,
   currency: "USD",
   orders: DEFAULT_ORDERS,
+  homeBanner: DEFAULT_HOME_BANNER,
 };
 
-const STORAGE_KEY = "vampire_mart_store_v5";
+const STORAGE_KEY = "vampire_mart_store_v7";
 
 const listeners = new Set<() => void>();
 let cachedRaw: string | null = null;
@@ -194,6 +185,9 @@ function getSnapshot(): PersistedState {
           ? parsed.currency
           : DEFAULT_STATE.currency,
       orders: Array.isArray(parsed.orders) ? parsed.orders : DEFAULT_STATE.orders,
+      homeBanner: parsed.homeBanner
+        ? { ...DEFAULT_HOME_BANNER, ...parsed.homeBanner }
+        : DEFAULT_HOME_BANNER,
     };
     return cachedSnapshot;
   } catch {
@@ -240,10 +234,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const refreshFromDatabase = useCallback(async () => {
     try {
-      const [prodRes, ordRes] = await Promise.all([
-        fetch("/api/products?includeDrafts=1", { cache: "no-store" }),
-        fetch("/api/orders", { cache: "no-store" }),
+      const [prodRes, bannerRes] = await Promise.all([
+        fetch("/api/products", { cache: "no-store" }),
+        fetch("/api/banner", { cache: "no-store" }),
       ]);
+
+      let nextBanner: HomeBanner | null = null;
+      if (bannerRes.ok) {
+        const bData = (await bannerRes.json()) as { banner?: HomeBanner };
+        if (bData.banner) {
+          nextBanner = bData.banner;
+        }
+      }
 
       if (prodRes.ok) {
         const data = (await prodRes.json()) as {
@@ -260,6 +262,44 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             ...prev,
             products: liveProducts,
             cart: prev.cart.filter((c) => liveIds.has(c.productId)),
+            ...(nextBanner ? { homeBanner: nextBanner } : {}),
+          }));
+          return;
+        }
+      }
+
+      if (nextBanner) {
+        updatePersistedState((prev) => ({
+          ...prev,
+          homeBanner: nextBanner as HomeBanner,
+        }));
+      }
+    } catch {
+      setDbConnected(false);
+      setDbError("Failed to contact /api/products");
+    }
+  }, []);
+
+  const loadAdminData = useCallback(async () => {
+    try {
+      const [prodRes, ordRes] = await Promise.all([
+        fetch("/api/products?includeDrafts=1", { cache: "no-store" }),
+        fetch("/api/orders", { cache: "no-store" }),
+      ]);
+
+      if (prodRes.ok) {
+        const data = (await prodRes.json()) as {
+          products?: Product[];
+          dbConnected?: boolean;
+          dbError?: string | null;
+        };
+        setDbConnected(Boolean(data.dbConnected));
+        setDbError(data.dbError ?? null);
+        if (data.dbConnected && Array.isArray(data.products) && data.products.length > 0) {
+          const liveProducts = data.products as Product[];
+          updatePersistedState((prev) => ({
+            ...prev,
+            products: liveProducts,
           }));
         }
       }
@@ -269,11 +309,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           orders?: OrderRecord[];
           dbConnected?: boolean;
         };
-        if (
-          ordData.dbConnected &&
-          Array.isArray(ordData.orders) &&
-          ordData.orders.length > 0
-        ) {
+        if (ordData.dbConnected && Array.isArray(ordData.orders)) {
           updatePersistedState((prev) => ({
             ...prev,
             orders: ordData.orders as OrderRecord[],
@@ -281,8 +317,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
     } catch {
-      setDbConnected(false);
-      setDbError("Failed to contact /api/products");
+      // ignore if unauthenticated
     }
   }, []);
 
@@ -432,6 +467,36 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       products: INITIAL_PRODUCTS,
     }));
+  };
+
+  const saveHomeBanner = async (
+    banner: Partial<HomeBanner> & { reset?: boolean }
+  ) => {
+    try {
+      const res = await fetch("/api/banner", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(banner),
+      });
+      const data = (await res.json()) as {
+        saved?: boolean;
+        banner?: HomeBanner;
+        error?: string;
+      };
+      if (!res.ok || !data.banner) {
+        return {
+          ok: false,
+          error: data.error || "Failed to save homepage banner.",
+        };
+      }
+      updatePersistedState((prev) => ({
+        ...prev,
+        homeBanner: data.banner as HomeBanner,
+      }));
+      return { ok: true, banner: data.banner };
+    } catch {
+      return { ok: false, error: "Network error saving homepage banner." };
+    }
   };
 
   const addToCart = (
@@ -587,9 +652,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const value: StoreContextValue = {
     products: publishedProducts,
     allProductsIncludingDrafts: state.products,
+    homeBanner: state.homeBanner,
+    saveHomeBanner,
     dbConnected,
     dbError,
     refreshFromDatabase,
+    loadAdminData,
     createVaultListing,
     updateVaultListing,
     deleteProduct,
