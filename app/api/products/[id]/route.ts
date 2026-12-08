@@ -6,6 +6,7 @@ import {
   CustodyType,
   Product,
   RegionType,
+  resolveProductPriceUsd,
 } from "@/lib/catalog";
 import {
   encryptVaultUnits,
@@ -14,6 +15,7 @@ import {
 } from "@/lib/crypto";
 import { getDatabaseIfAvailable } from "@/lib/mongodb";
 import { getAuthenticatedOperator } from "@/lib/admin-auth";
+import { loadAdminSettings } from "@/lib/settings";
 
 export async function GET(
   _req: NextRequest,
@@ -54,6 +56,7 @@ interface UpdateProductBody {
   platform: string;
   region: RegionType;
   priceUsd: number;
+  priceInr?: number;
   badge: BadgeType;
   summary: string;
   image?: string;
@@ -136,7 +139,13 @@ export async function PUT(
   const category: Category = body.category === "OTT" ? "OTT" : "GAMING";
   const region: RegionType = body.region || existing.region;
   const platform = (body.platform || existing.platform || "Valorant").trim();
-  const priceUsd = Math.max(1, Number(body.priceUsd) || existing.priceUsd);
+  const settings = await loadAdminSettings(db);
+  const priceUsd = resolveProductPriceUsd({
+    priceUsd: body.priceUsd,
+    priceInr: body.priceInr,
+    fallbackUsd: existing.priceUsd,
+    usdToInrRate: settings.usdToInrRate,
+  });
   const badge: BadgeType = body.badge === undefined ? existing.badge : body.badge;
   const status = body.status === "draft" ? "draft" : "published";
 

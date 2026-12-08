@@ -16,7 +16,7 @@ type CategoryTab = "ALL" | "GAMING" | "OTT";
 type SortOption = "featured" | "price-asc" | "price-desc" | "newest";
 
 export function AllProductsView() {
-  const { products, currency, addToCart, setIsBagOpen } = useStore();
+  const { products, currency, usdToInrRate, addToCart, setIsBagOpen } = useStore();
   const searchParams = useSearchParams();
 
   const initialCat = searchParams.get("category");
@@ -347,7 +347,7 @@ export function AllProductsView() {
                         {product.title}
                       </h2>
                       <span className="font-mono text-[11.5px] font-medium text-[#111111] tabular-nums shrink-0">
-                        {formatPrice(product.priceUsd, currency)}
+                        {formatPrice(product.priceUsd, currency, false, usdToInrRate)}
                       </span>
                     </div>
                     <p className="text-[11px] text-[#787878] mt-1.5 leading-relaxed">

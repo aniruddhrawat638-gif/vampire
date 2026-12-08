@@ -56,6 +56,7 @@ export interface CreateListingPayload {
   platform: string;
   region: RegionType;
   priceUsd: number;
+  priceInr?: number;
   badge: BadgeType;
   summary: string;
   image?: string;
@@ -93,6 +94,7 @@ interface StoreContextValue {
   ) => Promise<{ ok: boolean; banner?: HomeBanner; error?: string }>;
   dbConnected: boolean | null;
   dbError: string | null;
+  usdToInrRate: number;
   refreshFromDatabase: () => Promise<void>;
   loadAdminData: () => Promise<void>;
   createVaultListing: (
@@ -224,6 +226,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const [dbConnected, setDbConnected] = useState<boolean | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
+  const [usdToInrRate, setUsdToInrRate] = useState<number>(84.5);
 
   const [isBagOpen, setIsBagOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -250,11 +253,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (prodRes.ok) {
         const data = (await prodRes.json()) as {
           products?: Product[];
+          usdToInrRate?: number;
           dbConnected?: boolean;
           dbError?: string | null;
         };
         setDbConnected(Boolean(data.dbConnected));
         setDbError(data.dbError ?? null);
+        if (typeof data.usdToInrRate === "number" && data.usdToInrRate > 0) {
+          setUsdToInrRate(data.usdToInrRate);
+        }
         if (data.dbConnected && Array.isArray(data.products) && data.products.length > 0) {
           const liveProducts = data.products as Product[];
           const liveIds = new Set(liveProducts.map((p) => p.id));
@@ -290,11 +297,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (prodRes.ok) {
         const data = (await prodRes.json()) as {
           products?: Product[];
+          usdToInrRate?: number;
           dbConnected?: boolean;
           dbError?: string | null;
         };
         setDbConnected(Boolean(data.dbConnected));
         setDbError(data.dbError ?? null);
+        if (typeof data.usdToInrRate === "number" && data.usdToInrRate > 0) {
+          setUsdToInrRate(data.usdToInrRate);
+        }
         if (data.dbConnected && Array.isArray(data.products) && data.products.length > 0) {
           const liveProducts = data.products as Product[];
           updatePersistedState((prev) => ({
@@ -656,6 +667,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     saveHomeBanner,
     dbConnected,
     dbError,
+    usdToInrRate,
     refreshFromDatabase,
     loadAdminData,
     createVaultListing,

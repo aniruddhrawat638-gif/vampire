@@ -26,6 +26,7 @@ export function StorefrontHome({
     currency,
     addToCart,
     setIsBagOpen,
+    usdToInrRate,
   } = useStore();
 
   const router = useRouter();
@@ -560,7 +561,7 @@ export function StorefrontHome({
                           {product.title}
                         </h3>
                         <span className="text-[12px] font-medium text-[#111111] tabular-nums shrink-0">
-                          {formatPrice(product.priceUsd, currency)}
+                          {formatPrice(product.priceUsd, currency, false, usdToInrRate)}
                         </span>
                       </div>
                       <p className="text-[11px] text-[#787878] mt-1.5 leading-relaxed">

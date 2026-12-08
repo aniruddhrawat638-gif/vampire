@@ -3,7 +3,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { BadgeType, Category, Product, RegionType } from "@/lib/catalog";
+import {
+  BadgeType,
+  Category,
+  getMinPriceUsd,
+  Product,
+  RegionType,
+  resolveProductPriceUsd,
+} from "@/lib/catalog";
 import { CredentialUnitInput, useStore } from "@/components/StoreProvider";
 import { uploadImageFile } from "@/lib/upload-client";
 import { Header } from "@/components/Header";
@@ -61,6 +68,7 @@ export function AdminAccountForm({
     updateVaultListing,
     dbConnected,
     dbError,
+    usdToInrRate,
     allProductsIncludingDrafts,
     loadAdminData,
   } = useStore();
@@ -88,9 +96,17 @@ export function AdminAccountForm({
   const [region, setRegion] = useState<RegionType>(
     existingProduct?.region ?? "Europe (EUW)"
   );
-  const [priceUsd, setPriceUsd] = useState(
-    existingProduct ? existingProduct.priceUsd.toFixed(2) : "680.00"
-  );
+  const [priceUsd, setPriceUsd] = useState(() => {
+    if (!existingProduct) return "680.00";
+    return existingProduct.priceUsd < 1
+      ? existingProduct.priceUsd.toFixed(4)
+      : existingProduct.priceUsd.toFixed(2);
+  });
+  const [priceInr, setPriceInr] = useState(() => {
+    const baseUsd = existingProduct ? existingProduct.priceUsd : 680;
+    return String(Math.max(1, Math.round(baseUsd * usdToInrRate)));
+  });
+  const [activePriceInput, setActivePriceInput] = useState<"usd" | "inr">("usd");
   const [badge, setBadge] = useState<BadgeType>(
     existingProduct ? existingProduct.badge : "1 OF 1 ARCHIVE"
   );
@@ -293,13 +309,40 @@ export function AdminAccountForm({
     const cleanedGallery = gallerySlots.map((u) => u.trim()).filter(Boolean);
     const primaryImage = cleanedGallery[0] || "/images/division-gaming.jpg";
 
+    const minUsd = getMinPriceUsd(usdToInrRate);
+    const parsedInr = Number(priceInr);
+    const parsedUsd = Number(priceUsd);
+    const resolvedPriceInr =
+      activePriceInput === "inr" && Number.isFinite(parsedInr) && parsedInr > 0
+        ? Math.max(1, Math.round(parsedInr))
+        : undefined;
+    const resolvedPriceUsd = resolveProductPriceUsd({
+      priceUsd: parsedUsd,
+      priceInr: resolvedPriceInr,
+      fallbackUsd: existingProduct?.priceUsd ?? 100,
+      usdToInrRate,
+    });
+
+    if (
+      (activePriceInput === "inr" && (!Number.isFinite(parsedInr) || parsedInr < 1)) ||
+      (activePriceInput === "usd" && (!Number.isFinite(parsedUsd) || parsedUsd < minUsd))
+    ) {
+      setResultBanner({
+        type: "error",
+        message: `Minimum product price is ₹1 INR ($${minUsd.toFixed(4)} USD).`,
+      });
+      setSubmitting(false);
+      return;
+    }
+
     if (mode === "edit" && existingProduct) {
       const res = await updateVaultListing(existingProduct.id, {
         title: title.trim(),
         category,
         platform,
         region,
-        priceUsd: Math.max(1, Number(priceUsd) || 100),
+        priceUsd: resolvedPriceUsd,
+        priceInr: resolvedPriceInr,
         badge,
         summary: summary.trim(),
         image: primaryImage,
@@ -342,7 +385,8 @@ export function AdminAccountForm({
       category,
       platform,
       region,
-      priceUsd: Math.max(1, Number(priceUsd) || 100),
+      priceUsd: resolvedPriceUsd,
+      priceInr: resolvedPriceInr,
       badge,
       summary: summary.trim(),
       image: primaryImage,
@@ -552,7 +596,7 @@ export function AdminAccountForm({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label
                   htmlFor="account-region"
@@ -570,25 +614,6 @@ export function AdminAccountForm({
                   <option value="North America (NA)">North America (NA)</option>
                   <option value="Global">Global</option>
                 </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="account-price"
-                  className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-2"
-                >
-                  PRICE (USD)
-                </label>
-                <input
-                  id="account-price"
-                  type="number"
-                  step="0.01"
-                  min={1}
-                  required
-                  value={priceUsd}
-                  onChange={(e) => setPriceUsd(e.target.value)}
-                  className="w-full border border-[#dcdcd8] bg-white px-3.5 py-2.5 font-mono text-xs text-[#111111] focus:outline-none focus:border-[#111111]"
-                />
               </div>
 
               <div>
@@ -616,6 +641,90 @@ export function AdminAccountForm({
                   <option value="">None</option>
                 </select>
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label
+                      htmlFor="account-price-inr"
+                      className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666]"
+                    >
+                      PRICE (INR &#8377; · MIN &#8377;1)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePriceInput("inr");
+                        setPriceInr("1");
+                        setPriceUsd((1 / usdToInrRate).toFixed(4));
+                      }}
+                      className="text-[8.5px] uppercase tracking-[0.14em] text-[#932828] hover:text-[#111111] underline underline-offset-2 cursor-pointer"
+                    >
+                      Set Min &#8377;1
+                    </button>
+                  </div>
+                  <input
+                    id="account-price-inr"
+                    type="number"
+                    step="1"
+                    min={1}
+                    required
+                    value={priceInr}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setActivePriceInput("inr");
+                      setPriceInr(val);
+                      const num = Number(val);
+                      if (Number.isFinite(num) && num > 0) {
+                        setPriceUsd((num / usdToInrRate).toFixed(4));
+                      }
+                    }}
+                    className="w-full border border-[#dcdcd8] bg-white px-3.5 py-2.5 font-mono text-xs text-[#111111] focus:outline-none focus:border-[#111111]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="account-price"
+                    className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-2"
+                  >
+                    PRICE (USD $)
+                  </label>
+                  <input
+                    id="account-price"
+                    type="number"
+                    step="0.0001"
+                    min={getMinPriceUsd(usdToInrRate)}
+                    required
+                    value={priceUsd}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setActivePriceInput("usd");
+                      setPriceUsd(val);
+                      const num = Number(val);
+                      if (Number.isFinite(num) && num > 0) {
+                        setPriceInr(
+                          String(Math.max(1, Math.round(num * usdToInrRate)))
+                        );
+                      }
+                    }}
+                    className="w-full border border-[#dcdcd8] bg-white px-3.5 py-2.5 font-mono text-xs text-[#111111] focus:outline-none focus:border-[#111111]"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] text-[#777777]">
+                FamGateway UPI Checkout:{" "}
+                <strong className="text-[#111111] font-mono">
+                  &#8377;
+                  {Math.max(
+                    1,
+                    Math.round((Number(priceInr) || 1))
+                  ).toLocaleString("en-IN")}
+                </strong>{" "}
+                (Minimum &#8377;1 supported · Rate: $1 = &#8377;{usdToInrRate})
+              </p>
             </div>
 
             <div>

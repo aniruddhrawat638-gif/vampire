@@ -8,6 +8,7 @@ import {
   INITIAL_PRODUCTS,
   Product,
   RegionType,
+  resolveProductPriceUsd,
 } from "@/lib/catalog";
 import {
   encryptVaultUnits,
@@ -41,18 +42,21 @@ export async function GET(req: NextRequest) {
   const { db, error } = await getDatabaseIfAvailable();
 
   if (!db) {
+    const settings = await loadAdminSettings(null);
     return NextResponse.json({
       products: INITIAL_PRODUCTS.map((p) => ({
         ...p,
         status: "published" as const,
         hasEncryptedVault: true,
       })),
+      usdToInrRate: settings.usdToInrRate,
       dbConnected: false,
       dbError: error,
     });
   }
 
   await ensureSeedProducts(db);
+  const settings = await loadAdminSettings(db);
 
   const filter: Filter<Product> = includeDrafts
     ? {}
@@ -66,6 +70,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     products: docs,
+    usdToInrRate: settings.usdToInrRate,
     dbConnected: true,
     dbError: null,
   });
@@ -77,6 +82,7 @@ interface CreateProductBody {
   platform: string;
   region: RegionType;
   priceUsd: number;
+  priceInr?: number;
   badge: BadgeType;
   summary: string;
   image?: string;
@@ -191,7 +197,13 @@ export async function POST(req: NextRequest) {
         ? "Original (OGE)"
         : "Full Ownership";
 
-  const priceUsd = Math.max(1, Number(body.priceUsd) || 100);
+  const settings = await loadAdminSettings(db);
+  const priceUsd = resolveProductPriceUsd({
+    priceUsd: body.priceUsd,
+    priceInr: body.priceInr,
+    fallbackUsd: 100,
+    usdToInrRate: settings.usdToInrRate,
+  });
   const badge: BadgeType = body.badge ?? null;
   const status = body.status === "draft" ? "draft" : "published";
   const now = new Date().toISOString();
@@ -260,7 +272,6 @@ export async function POST(req: NextRequest) {
   });
 
   if (status === "published" && body.broadcastDiscord) {
-    const settings = await loadAdminSettings(db);
     await sendDiscordDropAlert({
       settings,
       title: productDoc.title,

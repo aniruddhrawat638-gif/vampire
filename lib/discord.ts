@@ -133,6 +133,15 @@ export async function sendDiscordDropAlert(params: {
     params.settings.discordSalesWebhookUrl;
   if (!url) return { ok: false, error: "Drops webhook URL not configured." };
 
+  const inr = Math.max(
+    1,
+    Math.round(params.priceUsd * params.settings.usdToInrRate)
+  );
+  const usdFormatted =
+    params.priceUsd < 1
+      ? Math.max(0.01, params.priceUsd).toFixed(2)
+      : params.priceUsd.toLocaleString("en-US");
+
   return postDiscordWebhook(url, {
     username: "Vampire Mart Drops",
     embeds: [
@@ -144,7 +153,7 @@ export async function sendDiscordDropAlert(params: {
           { name: "Division", value: params.category, inline: true },
           {
             name: "Price",
-            value: `$${params.priceUsd.toLocaleString("en-US")}`,
+            value: `$${usdFormatted} (₹${inr.toLocaleString("en-IN")})`,
             inline: true,
           },
           { name: "Vault Stock", value: `${params.stock} unit(s)`, inline: true },

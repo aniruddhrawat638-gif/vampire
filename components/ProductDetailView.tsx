@@ -20,6 +20,7 @@ export function ProductDetailView({ slug }: { slug: string }) {
     setIsBagOpen,
     setInfoModalKey,
     stockNotice,
+    usdToInrRate,
   } = useStore();
 
   const product = useMemo(
@@ -262,7 +263,7 @@ export function ProductDetailView({ slug }: { slug: string }) {
 
             {/* Monospace Price */}
             <p className="font-mono text-[18px] text-[#111111] mt-2 tracking-tight">
-              {formatPrice(product.priceUsd, currency, true)}
+              {formatPrice(product.priceUsd, currency, true, usdToInrRate)}
             </p>
 
             {/* Long Description */}
@@ -324,7 +325,7 @@ export function ProductDetailView({ slug }: { slug: string }) {
                       ? "NO STOCK — CURRENTLY UNAVAILABLE"
                       : isAtMax
                         ? `NO MORE STOCK (${product.stock} IN BAG)`
-                        : `${product.ctaLabel} — ${formatPrice(product.priceUsd, currency)}`}
+                        : `${product.ctaLabel} — ${formatPrice(product.priceUsd, currency, false, usdToInrRate)}`}
                   </button>
 
                   {stockNotice && (

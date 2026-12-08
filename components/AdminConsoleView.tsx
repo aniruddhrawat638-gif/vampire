@@ -52,6 +52,7 @@ export function AdminConsoleView({
     orders,
     dbConnected,
     dbError,
+    usdToInrRate,
     loadAdminData,
   } = useStore();
   const router = useRouter();
@@ -340,7 +341,7 @@ export function AdminConsoleView({
 
                   <div className="flex flex-wrap items-center gap-4 shrink-0">
                     <span className="font-mono text-xs font-medium text-[#111111] tabular-nums">
-                      {formatPrice(item.priceUsd, currency)}
+                      {formatPrice(item.priceUsd, currency, false, usdToInrRate)}
                     </span>
 
                     <Link
@@ -440,7 +441,7 @@ export function AdminConsoleView({
                   </div>
                   <div className="text-right shrink-0">
                     <div className="font-mono text-sm font-semibold text-[#111111] tabular-nums">
-                      {formatPrice(ord.totalUsd, currency)}
+                      {formatPrice(ord.totalUsd, currency, false, usdToInrRate)}
                     </div>
                     {typeof ord.amountInr === "number" && (
                       <div className="font-mono text-[10px] text-[#777777] mt-0.5">

@@ -103,6 +103,7 @@ export function Overlays() {
     refreshFromDatabase,
     stockNotice,
     setStockNotice,
+    usdToInrRate,
   } = useStore();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -352,7 +353,7 @@ export function Overlays() {
                               {item.title}
                             </span>
                             <span className="text-xs font-medium text-[#111111] tabular-nums">
-                              {formatPrice(item.priceUsd, currency)}
+                              {formatPrice(item.priceUsd, currency, false, usdToInrRate)}
                             </span>
                           </div>
                           <p className="text-[10px] text-[#777777] mt-1 truncate">
@@ -582,7 +583,7 @@ export function Overlays() {
                               {product.title}
                             </h3>
                             <span className="text-xs font-medium text-[#111111] tabular-nums">
-                              {formatPrice(product.priceUsd * item.quantity, currency)}
+                              {formatPrice(product.priceUsd * item.quantity, currency, false, usdToInrRate)}
                             </span>
                           </div>
                           <p className="text-[11px] text-[#777777] mt-0.5 truncate">
@@ -651,7 +652,7 @@ export function Overlays() {
                     SUBTOTAL
                   </span>
                   <span className="text-sm font-semibold text-[#111111] tabular-nums">
-                    {formatPrice(cartSubtotalUsd, currency)}
+                    {formatPrice(cartSubtotalUsd, currency, false, usdToInrRate)}
                   </span>
                 </div>
 
@@ -778,7 +779,7 @@ export function Overlays() {
                 </div>
 
                 <p className="text-lg font-medium text-[#111111] mt-3 tabular-nums">
-                  {formatPrice(selectedProduct.priceUsd, currency)}
+                  {formatPrice(selectedProduct.priceUsd, currency, false, usdToInrRate)}
                 </p>
 
                 <p className="text-xs text-[#555555] mt-2 leading-relaxed">
@@ -901,7 +902,7 @@ export function Overlays() {
                       <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
                         <span>{ord.date}</span>
                         <span className="font-medium text-[#111111] tabular-nums">
-                          {formatPrice(ord.totalUsd, currency)}
+                          {formatPrice(ord.totalUsd, currency, false, usdToInrRate)}
                         </span>
                       </div>
                     </div>
