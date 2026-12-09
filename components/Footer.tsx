@@ -10,7 +10,7 @@ interface FooterProps {
 }
 
 export function Footer({ onSelectArchiveItem }: FooterProps) {
-  const { setInfoModalKey } = useStore();
+  const { setInfoModalKey, setIsContactOpen, contactDiscordUrl, contactEmail } = useStore();
   const pathname = usePathname();
   const router = useRouter();
 
@@ -68,10 +68,10 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
               <li>
                 <button
                   type="button"
-                  onClick={() => setInfoModalKey("concierge")}
+                  onClick={() => setIsContactOpen(true)}
                   className={linkClass}
                 >
-                  Contact Concierge
+                  Contact Us
                 </button>
               </li>
             </ul>
@@ -158,7 +158,7 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
 
           <div>
             <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
-              ESCROW &amp; SUPPORT
+              CONTACT &amp; SUPPORT
             </h2>
             <ul className="space-y-2">
               <li>
@@ -174,6 +174,41 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
                 >
                   Escrow Disputes
                 </button>
+              </li>
+              <li>
+                {contactDiscordUrl ? (
+                  <a
+                    href={contactDiscordUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={linkClass}
+                  >
+                    Discord: Join Server
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsContactOpen(true)}
+                    className={linkClass}
+                  >
+                    Discord: Not configured
+                  </button>
+                )}
+              </li>
+              <li>
+                {contactEmail ? (
+                  <a href={`mailto:${contactEmail}`} className={linkClass}>
+                    Email: {contactEmail}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsContactOpen(true)}
+                    className={linkClass}
+                  >
+                    Email: Not configured
+                  </button>
+                )}
               </li>
             </ul>
           </div>

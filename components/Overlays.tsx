@@ -271,13 +271,12 @@ export function Overlays() {
     addToCart,
     isSearchOpen,
     setIsSearchOpen,
-    isAccountOpen,
-    setIsAccountOpen,
+    isContactOpen,
+    setIsContactOpen,
     selectedProduct,
     setSelectedProduct,
     infoModalKey,
     setInfoModalKey,
-    orders,
     refreshFromDatabase,
     stockNotice,
     setStockNotice,
@@ -285,6 +284,8 @@ export function Overlays() {
     atlosEnabled,
     atlosMerchantId,
     atlosWidgetUrl,
+    contactDiscordUrl,
+    contactEmail,
   } = useStore();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -308,22 +309,12 @@ export function Overlays() {
   const [secondsLeft, setSecondsLeft] = useState<number>(300);
   const [verifiedReceipt, setVerifiedReceipt] =
     useState<VerifiedOrderReceipt | null>(null);
-  const [savedReceipts, setSavedReceipts] = useState<VerifiedOrderReceipt[]>(
-    []
-  );
-  const [clientOrders, setClientOrders] = useState<VerifiedOrderReceipt[]>([]);
-  const [portalLedgerFilter, setPortalLedgerFilter] = useState<
-    "ALL" | "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED"
-  >("ALL");
   const [verifyingNow, setVerifyingNow] = useState(false);
   const [quickViewQty, setQuickViewQty] = useState(1);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [hiddenSecretIds, setHiddenSecretIds] = useState<
     Record<string, boolean>
   >({});
-  const [expandedPortalOrderId, setExpandedPortalOrderId] = useState<
-    string | null
-  >(null);
   const bagDrawerRef = useRef<HTMLElement | null>(null);
 
   const copyValue = (key: string, value: string) => {
@@ -512,13 +503,11 @@ export function Overlays() {
           };
 
           window.localStorage.removeItem(PENDING_UPI_KEY);
-          const nextReceipts = appendStoredReceipt(receipt);
-          setSavedReceipts(nextReceipts);
-          setClientOrders(upsertClientOrder(receipt));
+          appendStoredReceipt(receipt);
+          upsertClientOrder(receipt);
           setPendingUpi(null);
           setExpiredSession(null);
           setVerifiedReceipt(receipt);
-          setExpandedPortalOrderId(receipt.orderId);
           clearCart();
           await refreshFromDatabase();
         } else if (
@@ -527,20 +516,18 @@ export function Overlays() {
           data.status === "FAILED"
         ) {
           window.localStorage.removeItem(PENDING_UPI_KEY);
-          setClientOrders(
-            upsertClientOrder({
-              orderId: data.order?.id || orderId,
-              famgatewayOrderId: data.order?.famgatewayOrderId,
-              status: "EXPIRED",
-              amountInr: data.order?.amountInr,
-              amountUsd: data.order?.totalUsd,
-              email: data.order?.email,
-              date: data.order?.date || new Date().toISOString().slice(0, 10),
-              itemsSummary: data.order?.items
-                ?.map((i) => `${i.title} ×${i.quantity}`)
-                .join(", "),
-            })
-          );
+          upsertClientOrder({
+            orderId: data.order?.id || orderId,
+            famgatewayOrderId: data.order?.famgatewayOrderId,
+            status: "EXPIRED",
+            amountInr: data.order?.amountInr,
+            amountUsd: data.order?.totalUsd,
+            email: data.order?.email,
+            date: data.order?.date || new Date().toISOString().slice(0, 10),
+            itemsSummary: data.order?.items
+              ?.map((i) => `${i.title} ×${i.quantity}`)
+              .join(", "),
+          });
           setPendingUpi((prev) => {
             const snapshot: PendingUpiSession = prev || {
               orderId: data.order?.id || orderId,
@@ -601,8 +588,6 @@ export function Overlays() {
       if (!active) return;
 
       const receipts = readStoredReceipts();
-      setSavedReceipts(receipts);
-      setClientOrders(readStoredClientOrders());
 
       const urlParams = new URLSearchParams(window.location.search);
       const urlOrderId = (urlParams.get("order") || "").trim();
@@ -844,28 +829,26 @@ export function Overlays() {
 
       saveStoredToken(session.orderId, session.receiptToken);
       window.localStorage.setItem(PENDING_UPI_KEY, JSON.stringify(session));
-      setClientOrders(
-        upsertClientOrder({
-          orderId: session.orderId,
-          paymentMethod: method,
-          famgatewayOrderId: session.famgatewayOrderId || undefined,
-          merchantId: session.merchantId,
-          postbackUrl: session.postbackUrl,
-          receiptToken: session.receiptToken,
-          status: "PAYMENT PENDING",
-          amountInr: session.amountInr,
-          amountUsd: session.amountUsd,
-          email: targetEmail,
-          date: new Date().toISOString().slice(0, 10),
-          itemsSummary,
-          upiId: session.upiId,
-          qrUrl: session.qrUrl,
-          checkoutUrl: session.checkoutUrl,
-          upiIntent: session.upiIntent,
-          expiresAt: session.expiresAt,
-          expiresAtIst: session.expiresAtIst,
-        })
-      );
+      upsertClientOrder({
+        orderId: session.orderId,
+        paymentMethod: method,
+        famgatewayOrderId: session.famgatewayOrderId || undefined,
+        merchantId: session.merchantId,
+        postbackUrl: session.postbackUrl,
+        receiptToken: session.receiptToken,
+        status: "PAYMENT PENDING",
+        amountInr: session.amountInr,
+        amountUsd: session.amountUsd,
+        email: targetEmail,
+        date: new Date().toISOString().slice(0, 10),
+        itemsSummary,
+        upiId: session.upiId,
+        qrUrl: session.qrUrl,
+        checkoutUrl: session.checkoutUrl,
+        upiIntent: session.upiIntent,
+        expiresAt: session.expiresAt,
+        expiresAtIst: session.expiresAtIst,
+      });
 
       setSecondsLeft(
         Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000))
@@ -1660,11 +1643,10 @@ export function Overlays() {
                       onClick={() => {
                         setVerifiedReceipt(null);
                         setIsBagOpen(false);
-                        setIsAccountOpen(true);
                       }}
                       className="bg-[#111111] text-white px-5 py-2.5 text-[10px] uppercase tracking-[0.18em] cursor-pointer"
                     >
-                      VIEW IN CLIENT PORTAL
+                      DONE
                     </button>
                     <button
                       type="button"
@@ -2086,314 +2068,117 @@ export function Overlays() {
         </div>
       )}
 
-      {/* 4. Client Account / Vault Ledger Modal */}
-      {isAccountOpen && (
+      {/* 4. Normal Contact Modal (Email & Discord Link) */}
+      {isContactOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-xl border border-[#e5e5e3] p-6 sm:p-8 max-h-[85vh] overflow-y-auto">
+          <div className="bg-white w-full max-w-lg border border-[#e5e5e3] p-6 sm:p-8">
             <div className="flex items-start justify-between border-b border-[#ecece9] pb-4">
               <div>
                 <p className="text-[9px] uppercase tracking-[0.2em] text-[#777777]">
-                  CLIENT PORTAL
+                  SUPPORT &amp; CONCIERGE
                 </p>
                 <h2 className="font-editorial text-3xl text-[#111111] mt-0.5">
-                  Vault Ledger
+                  Contact Us
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setIsAccountOpen(false)}
+                onClick={() => setIsContactOpen(false)}
                 className="p-1 text-[#111111] hover:opacity-60 cursor-pointer"
-                aria-label="Close client portal"
+                aria-label="Close contact dialog"
               >
                 <CloseIcon size={18} />
               </button>
             </div>
 
             <div className="mt-5 space-y-4">
-              <div className="bg-[#faf9f6] border border-[#ecece9] p-4 flex items-center justify-between">
-                <div>
-                  <p className="text-[9px] uppercase tracking-[0.18em] text-[#777777]">
-                    VERIFIED MEMBER
+              <p className="text-xs text-[#555555] leading-relaxed">
+                Reach us directly via Email or our Discord community for order assistance, support, or custom requests.
+              </p>
+
+              <div className="border border-[#e5e5e3] bg-[#faf9f6] p-4 space-y-2">
+                <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666]">
+                  CONTACT EMAIL
+                </p>
+                {contactEmail ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <a
+                      href={`mailto:${contactEmail}`}
+                      className="font-mono text-xs text-[#111111] underline underline-offset-4 break-all"
+                    >
+                      {contactEmail}
+                    </a>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={`mailto:${contactEmail}`}
+                        className="bg-[#111111] text-white px-3.5 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] hover:bg-[#2a2a2a]"
+                      >
+                        SEND EMAIL
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => copyValue("contact-email", contactEmail)}
+                        className="border border-[#111111] bg-white px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#f2f1ed] cursor-pointer"
+                      >
+                        {copiedKey === "contact-email" ? "COPIED" : "COPY"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#777777]">
+                    Contact email not configured yet. Set it in Admin Console &rarr; Integrations &amp; Email.
                   </p>
-                  <p className="text-xs font-medium text-[#111111] mt-1">
-                    archive.member@vampiremart.house
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 bg-[#111111] text-white text-[9px] uppercase tracking-[0.16em]">
-                  TIER I VAULT
-                </span>
+                )}
               </div>
 
-              {(() => {
-                const portalEntries: VerifiedOrderReceipt[] =
-                  clientOrders.length > 0
-                    ? clientOrders
-                    : savedReceipts.length > 0
-                      ? savedReceipts
-                      : orders.map((ord) => ({
-                          orderId: ord.id,
-                          famgatewayOrderId: ord.famgatewayOrderId,
-                          status:
-                            ord.status === "PAYMENT PENDING"
-                              ? "PAYMENT PENDING"
-                              : ord.status === "EXPIRED"
-                                ? "EXPIRED"
-                                : "DISPATCHED",
-                          utr: ord.utr,
-                          amountInr: ord.amountInr,
-                          amountUsd: ord.totalUsd,
-                          email: ord.email,
-                          date: ord.date,
-                          itemsSummary: ord.items
-                            .map((i) => `${i.title} ×${i.quantity}`)
-                            .join(", "),
-                        }));
-
-                const pendingCount = portalEntries.filter(
-                  (e) => e.status === "PAYMENT PENDING"
-                ).length;
-                const dispatchedCount = portalEntries.filter(
-                  (e) => !e.status || e.status === "DISPATCHED"
-                ).length;
-                const expiredCount = portalEntries.filter(
-                  (e) => e.status === "EXPIRED"
-                ).length;
-                const visibleEntries = portalEntries.filter((e) => {
-                  const st = e.status || "DISPATCHED";
-                  if (portalLedgerFilter === "ALL") return true;
-                  return st === portalLedgerFilter;
-                });
-
-                return (
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                      <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111]">
-                        ORDER &amp; PENDING LEDGER ({portalEntries.length})
-                      </h3>
+              <div className="border border-[#e5e5e3] bg-[#faf9f6] p-4 space-y-2">
+                <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666]">
+                  DISCORD SUPPORT LINK
+                </p>
+                {contactDiscordUrl ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <a
+                      href={contactDiscordUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-xs text-[#111111] underline underline-offset-4 break-all"
+                    >
+                      {contactDiscordUrl}
+                    </a>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={contactDiscordUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bg-[#111111] text-white px-3.5 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] hover:bg-[#2a2a2a]"
+                      >
+                        JOIN DISCORD
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => copyValue("contact-discord", contactDiscordUrl)}
+                        className="border border-[#111111] bg-white px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#111111] hover:bg-[#f2f1ed] cursor-pointer"
+                      >
+                        {copiedKey === "contact-discord" ? "COPIED" : "COPY"}
+                      </button>
                     </div>
-
-                    {portalEntries.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mb-3">
-                        {[
-                          { key: "ALL" as const, label: `ALL (${portalEntries.length})` },
-                          {
-                            key: "PAYMENT PENDING" as const,
-                            label: `PENDING (${pendingCount})`,
-                          },
-                          {
-                            key: "DISPATCHED" as const,
-                            label: `DISPATCHED (${dispatchedCount})`,
-                          },
-                          {
-                            key: "EXPIRED" as const,
-                            label: `EXPIRED (${expiredCount})`,
-                          },
-                        ].map((tabItem) => (
-                          <button
-                            key={tabItem.key}
-                            type="button"
-                            onClick={() => setPortalLedgerFilter(tabItem.key)}
-                            className={`px-2.5 py-1 text-[8.5px] font-semibold uppercase tracking-[0.14em] border cursor-pointer ${
-                              portalLedgerFilter === tabItem.key
-                                ? tabItem.key === "PAYMENT PENDING"
-                                  ? "border-[#932828] bg-[#932828] text-white"
-                                  : "border-[#111111] bg-[#111111] text-white"
-                                : "border-[#dcdcd8] bg-white text-[#666666] hover:border-[#111111]"
-                            }`}
-                          >
-                            {tabItem.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {visibleEntries.length > 0 ? (
-                      <div className="space-y-3">
-                        {visibleEntries.map((rec) => {
-                          const st = rec.status || "DISPATCHED";
-                          const isExpanded = expandedPortalOrderId === rec.orderId;
-                          return (
-                            <div
-                              key={rec.orderId}
-                              className="border border-[#ecece9] p-4 text-xs space-y-2"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-[11px] font-semibold text-[#111111]">
-                                  #{rec.orderId}
-                                </span>
-                                <span
-                                  className={`text-[9px] uppercase tracking-[0.16em] px-2 py-0.5 ${
-                                    st === "DISPATCHED"
-                                      ? "bg-[#111111] text-white"
-                                      : st === "PAYMENT PENDING"
-                                        ? "border border-[#932828] text-[#932828]"
-                                        : "bg-[#f2f1ed] text-[#666666]"
-                                  }`}
-                                >
-                                  {st}
-                                </span>
-                              </div>
-                              {rec.itemsSummary && (
-                                <div className="text-[11px] text-[#666666]">
-                                  {rec.itemsSummary}
-                                </div>
-                              )}
-                              <div className="flex items-center justify-between pt-1 text-[11px] text-[#777777]">
-                                <span>
-                                  {rec.date}
-                                  {rec.famgatewayOrderId
-                                    ? ` · ${rec.famgatewayOrderId}`
-                                    : ""}
-                                  {rec.utr ? ` · UTR: ${rec.utr}` : ""}
-                                </span>
-                                <span className="font-medium text-[#111111] tabular-nums">
-                                  {rec.amountInr !== undefined
-                                    ? `₹${rec.amountInr.toLocaleString("en-IN")}`
-                                    : rec.amountUsd !== undefined
-                                      ? formatPrice(
-                                          rec.amountUsd,
-                                          currency,
-                                          false,
-                                          usdToInrRate
-                                        )
-                                      : ""}
-                                </span>
-                              </div>
-
-                              {st === "PAYMENT PENDING" && (
-                                <div className="pt-2 border-t border-[#f0f0ec] flex flex-wrap items-center gap-3">
-                                  <button
-                                    type="button"
-                                    disabled={verifyingNow}
-                                    onClick={() => {
-                                      setIsAccountOpen(false);
-                                      setIsBagOpen(true);
-                                      void verifyPaymentOrder(
-                                        rec.orderId,
-                                        rec.receiptToken,
-                                        true,
-                                        rec.paymentMethod === "ATLOS_CRYPTO"
-                                          ? "ATLOS_CRYPTO"
-                                          : "FAMGATEWAY_UPI",
-                                        rec.txId
-                                      );
-                                    }}
-                                    className="text-[9.5px] uppercase tracking-[0.16em] font-semibold text-[#111111] underline underline-offset-4 cursor-pointer"
-                                  >
-                                    VERIFY PAYMENT &amp; REVEAL
-                                  </button>
-                                  {(rec.qrUrl || rec.paymentMethod === "ATLOS_CRYPTO") &&
-                                    rec.expiresAt && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const resumed: PendingUpiSession = {
-                                          orderId: rec.orderId,
-                                          paymentMethod:
-                                            rec.paymentMethod === "ATLOS_CRYPTO"
-                                              ? "ATLOS_CRYPTO"
-                                              : "FAMGATEWAY_UPI",
-                                          famgatewayOrderId:
-                                            rec.famgatewayOrderId || "",
-                                          merchantId: rec.merchantId,
-                                          postbackUrl: rec.postbackUrl,
-                                          txId: rec.txId,
-                                          receiptToken: rec.receiptToken,
-                                          amountInr: rec.amountInr || 0,
-                                          amountUsd: rec.amountUsd || 0,
-                                          upiId: rec.upiId,
-                                          qrUrl: rec.qrUrl,
-                                          checkoutUrl: rec.checkoutUrl,
-                                          upiIntent: rec.upiIntent,
-                                          expiresAt: rec.expiresAt as string,
-                                          expiresAtIst: rec.expiresAtIst,
-                                          email: rec.email,
-                                        };
-                                        window.localStorage.setItem(
-                                          PENDING_UPI_KEY,
-                                          JSON.stringify(resumed)
-                                        );
-                                        setPendingUpi(resumed);
-                                        setSecondsLeft(
-                                          Math.max(
-                                            0,
-                                            Math.floor(
-                                              (Date.parse(resumed.expiresAt) -
-                                                Date.now()) /
-                                                1000
-                                            )
-                                          )
-                                        );
-                                        setIsAccountOpen(false);
-                                        setIsBagOpen(true);
-                                      }}
-                                      className="text-[9.5px] uppercase tracking-[0.16em] text-[#932828] underline underline-offset-4 cursor-pointer"
-                                    >
-                                      {rec.paymentMethod === "ATLOS_CRYPTO"
-                                        ? "OPEN ATLOS / TXID"
-                                        : "OPEN PAYMENT QR"}
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-
-                              {rec.credentials && rec.credentials.length > 0 && (
-                                <div className="pt-2 border-t border-[#f0f0ec]">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedPortalOrderId(
-                                        isExpanded ? null : rec.orderId
-                                      )
-                                    }
-                                    className="text-[9.5px] uppercase tracking-[0.16em] font-semibold text-[#932828] underline underline-offset-4 cursor-pointer"
-                                  >
-                                    {isExpanded
-                                      ? "HIDE CREDENTIALS"
-                                      : `REVEAL CREDENTIALS (${rec.credentials.length})`}
-                                  </button>
-                                  {isExpanded && (
-                                    <div className="mt-2.5 space-y-2">
-                                      {rec.credentials.map((entry, idx) => (
-                                        <div
-                                          key={`${rec.orderId}-${idx}`}
-                                          className="bg-[#faf9f6] border border-[#e5e5e3] p-3 font-mono text-[10.5px] space-y-1"
-                                        >
-                                          <p className="font-sans font-semibold text-[10px] uppercase tracking-[0.14em] text-[#111111]">
-                                            {entry.productTitle} ({entry.unit.label})
-                                          </p>
-                                          <p>Login: {entry.unit.username || "—"}</p>
-                                          <p>Password: {entry.unit.password || "—"}</p>
-                                          {entry.unit.originalEmail && (
-                                            <p>OGE: {entry.unit.originalEmail}</p>
-                                          )}
-                                          {entry.unit.emailPasswordOrPin && (
-                                            <p>
-                                              PIN / Pass:{" "}
-                                              {entry.unit.emailPasswordOrPin}
-                                            </p>
-                                          )}
-                                          {entry.unit.backupCodes && (
-                                            <p>Notes: {entry.unit.backupCodes}</p>
-                                          )}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#777777]">
-                        No orders recorded in this ledger view yet.
-                      </p>
-                    )}
                   </div>
-                );
-              })()}
+                ) : (
+                  <p className="text-xs text-[#777777]">
+                    Discord invite link not configured yet. Set it in Admin Console &rarr; Integrations &amp; Email.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-6 pt-4 border-t border-[#ecece9] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsContactOpen(false)}
+                className="bg-[#111111] text-white px-6 py-2.5 text-[10px] uppercase tracking-[0.18em] cursor-pointer"
+              >
+                CLOSE
+              </button>
             </div>
           </div>
         </div>
@@ -2424,9 +2209,42 @@ export function Overlays() {
             <div className="mt-5 space-y-4">
               {INFO_CONTENT[infoModalKey].paragraphs.map((p, idx) => (
                 <p key={idx} className="text-xs text-[#555555] leading-relaxed">
-                  {p}
+                  {idx === 1 &&
+                  infoModalKey === "concierge" &&
+                  contactEmail
+                    ? `Direct desk: ${contactEmail} · Priority SLA under 15 minutes for active vault holders.`
+                    : p}
                 </p>
               ))}
+
+              {(infoModalKey === "concierge" || infoModalKey === "disputes") &&
+                (contactDiscordUrl || contactEmail) && (
+                  <div className="border border-[#e5e5e3] bg-[#faf9f6] p-4 space-y-2.5">
+                    <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-[#111111]">
+                      DIRECT SUPPORT CHANNELS
+                    </p>
+                    <div className="flex flex-wrap gap-2.5">
+                      {contactDiscordUrl && (
+                        <a
+                          href={contactDiscordUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-[#111111] text-white px-4 py-2 text-[9.5px] font-semibold uppercase tracking-[0.16em] hover:bg-[#2a2a2a]"
+                        >
+                          JOIN DISCORD
+                        </a>
+                      )}
+                      {contactEmail && (
+                        <a
+                          href={`mailto:${contactEmail}`}
+                          className="border border-[#111111] bg-white text-[#111111] px-4 py-2 font-mono text-[10.5px] hover:bg-[#f2f1ed]"
+                        >
+                          {contactEmail}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
             </div>
             <div className="mt-6 pt-4 border-t border-[#ecece9] flex justify-end">
               <button

@@ -54,6 +54,8 @@ export async function GET(req: NextRequest) {
       atlosMerchantId: settings.atlosMerchantId || "",
       atlosWidgetUrl:
         settings.atlosWidgetUrl || "https://atlos.io/packages/app/atlos.js",
+      contactDiscordUrl: settings.contactDiscordUrl || "",
+      contactEmail: settings.contactEmail || "",
       dbConnected: false,
       dbError: error,
     });
@@ -79,6 +81,8 @@ export async function GET(req: NextRequest) {
     atlosMerchantId: settings.atlosMerchantId || "",
     atlosWidgetUrl:
       settings.atlosWidgetUrl || "https://atlos.io/packages/app/atlos.js",
+    contactDiscordUrl: settings.contactDiscordUrl || "",
+    contactEmail: settings.contactEmail || "",
     dbConnected: true,
     dbError: null,
   });

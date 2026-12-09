@@ -43,6 +43,8 @@ export interface RuntimeConfigFile {
   discordSalesWebhookUrl?: string;
   discordStockWebhookUrl?: string;
   discordDropsWebhookUrl?: string;
+  contactDiscordUrl?: string;
+  contactEmail?: string;
   lowStockThreshold?: number;
   operator?: RuntimeOperatorState | null;
   homeBanner?: {

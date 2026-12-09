@@ -10,7 +10,6 @@ import {
   CloseIcon,
   MenuIcon,
   SearchIcon,
-  UserIcon,
 } from "@/components/Icons";
 
 interface HeaderProps {
@@ -36,7 +35,7 @@ export function Header({
     setCurrency,
     setIsBagOpen,
     setIsSearchOpen,
-    setIsAccountOpen,
+    setIsContactOpen,
   } = useStore();
   const [currencyMenuOpen, setCurrencyMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -123,6 +122,15 @@ export function Header({
           >
             OTT
           </button>
+          {!portalBasePath && (
+            <button
+              type="button"
+              onClick={() => setIsContactOpen(true)}
+              className={`${navLinkBase} cursor-pointer text-[#555555] hover:text-[#111111]`}
+            >
+              CONTACT
+            </button>
+          )}
           {portalBasePath && (
             <Link
               href={portalBasePath}
@@ -220,11 +228,10 @@ export function Header({
 
               <button
                 type="button"
-                onClick={() => setIsAccountOpen(true)}
-                className="text-[#111111] hover:opacity-65 transition-opacity cursor-pointer"
-                aria-label="Client account"
+                onClick={() => setIsContactOpen(true)}
+                className="lg:hidden text-[10px] font-medium uppercase tracking-[0.16em] text-[#111111] hover:opacity-65 transition-opacity cursor-pointer"
               >
-                <UserIcon size={15} />
+                CONTACT
               </button>
 
               <button
@@ -274,6 +281,16 @@ export function Header({
               className="text-left text-[11px] font-medium uppercase tracking-[0.18em] text-[#111111]"
             >
               OTT
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setIsContactOpen(true);
+              }}
+              className="text-left text-[11px] font-medium uppercase tracking-[0.18em] text-[#111111]"
+            >
+              CONTACT
             </button>
             {portalBasePath && (
               <Link

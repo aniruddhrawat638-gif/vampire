@@ -32,6 +32,8 @@ export interface AdminSettings {
   discordSalesWebhookUrl: string;
   discordStockWebhookUrl: string;
   discordDropsWebhookUrl: string;
+  contactDiscordUrl: string;
+  contactEmail: string;
   lowStockThreshold: number;
 }
 
@@ -53,6 +55,8 @@ interface StoredAdminSettingsDoc {
   discordSalesWebhookUrl?: string;
   discordStockWebhookUrl?: string;
   discordDropsWebhookUrl?: string;
+  contactDiscordUrl?: string;
+  contactEmail?: string;
   lowStockThreshold?: number;
   updatedAt?: string;
 }
@@ -134,6 +138,10 @@ export function getDefaultSettings(): AdminSettings {
       cfg.discordDropsWebhookUrl ??
       process.env.DISCORD_DROPS_WEBHOOK_URL ??
       "",
+    contactDiscordUrl:
+      cfg.contactDiscordUrl ?? process.env.CONTACT_DISCORD_URL ?? "",
+    contactEmail:
+      cfg.contactEmail ?? process.env.CONTACT_EMAIL ?? "",
     lowStockThreshold:
       cfg.lowStockThreshold ??
       (Number(process.env.LOW_STOCK_THRESHOLD) || 2),
@@ -210,6 +218,10 @@ export async function loadAdminSettings(db: Db | null): Promise<AdminSettings> {
       doc.discordStockWebhookUrl ?? defaults.discordStockWebhookUrl,
     discordDropsWebhookUrl:
       doc.discordDropsWebhookUrl ?? defaults.discordDropsWebhookUrl,
+    contactDiscordUrl:
+      doc.contactDiscordUrl ?? defaults.contactDiscordUrl,
+    contactEmail:
+      doc.contactEmail ?? defaults.contactEmail,
     lowStockThreshold:
       typeof doc.lowStockThreshold === "number"
         ? doc.lowStockThreshold
@@ -285,6 +297,12 @@ export async function saveAdminSettings(
   const nextDropsHook = (
     input.discordDropsWebhookUrl ?? current.discordDropsWebhookUrl
   ).trim();
+  const nextContactDiscord = (
+    input.contactDiscordUrl ?? current.contactDiscordUrl
+  ).trim();
+  const nextContactEmail = (
+    input.contactEmail ?? current.contactEmail
+  ).trim();
   const nextThreshold = Math.max(
     0,
     Number(input.lowStockThreshold ?? current.lowStockThreshold)
@@ -319,6 +337,8 @@ export async function saveAdminSettings(
     discordSalesWebhookUrl: nextSalesHook,
     discordStockWebhookUrl: nextStockHook,
     discordDropsWebhookUrl: nextDropsHook,
+    contactDiscordUrl: nextContactDiscord,
+    contactEmail: nextContactEmail,
     lowStockThreshold: nextThreshold,
   }));
 
@@ -346,6 +366,8 @@ export async function saveAdminSettings(
       discordSalesWebhookUrl: nextSalesHook,
       discordStockWebhookUrl: nextStockHook,
       discordDropsWebhookUrl: nextDropsHook,
+      contactDiscordUrl: nextContactDiscord,
+      contactEmail: nextContactEmail,
       lowStockThreshold: nextThreshold,
       updatedAt: new Date().toISOString(),
     };

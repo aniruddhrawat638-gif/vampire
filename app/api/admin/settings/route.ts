@@ -68,6 +68,8 @@ function toPublicSettings(s: AdminSettings) {
     discordSalesWebhookUrl: s.discordSalesWebhookUrl,
     discordStockWebhookUrl: s.discordStockWebhookUrl,
     discordDropsWebhookUrl: s.discordDropsWebhookUrl,
+    contactDiscordUrl: s.contactDiscordUrl,
+    contactEmail: s.contactEmail,
     lowStockThreshold: s.lowStockThreshold,
   };
 }

@@ -108,6 +108,8 @@ interface StoreContextValue {
   atlosEnabled: boolean;
   atlosMerchantId: string;
   atlosWidgetUrl: string;
+  contactDiscordUrl: string;
+  contactEmail: string;
   refreshFromDatabase: () => Promise<void>;
   loadAdminData: () => Promise<void>;
   createVaultListing: (
@@ -148,8 +150,8 @@ interface StoreContextValue {
   setIsBagOpen: (open: boolean) => void;
   isSearchOpen: boolean;
   setIsSearchOpen: (open: boolean) => void;
-  isAccountOpen: boolean;
-  setIsAccountOpen: (open: boolean) => void;
+  isContactOpen: boolean;
+  setIsContactOpen: (open: boolean) => void;
   selectedProduct: Product | null;
   setSelectedProduct: (product: Product | null) => void;
   infoModalKey: string | null;
@@ -245,10 +247,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [atlosWidgetUrl, setAtlosWidgetUrl] = useState<string>(
     "https://atlos.io/packages/app/atlos.js"
   );
+  const [contactDiscordUrl, setContactDiscordUrl] = useState<string>("");
+  const [contactEmail, setContactEmail] = useState<string>("");
 
   const [isBagOpen, setIsBagOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isAccountOpen, setIsAccountOpen] = useState(false);
+  const [isContactOpen, setIsContactOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [infoModalKey, setInfoModalKey] = useState<string | null>(null);
   const [stockNotice, setStockNotice] = useState<string | null>(null);
@@ -275,6 +279,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           atlosEnabled?: boolean;
           atlosMerchantId?: string;
           atlosWidgetUrl?: string;
+          contactDiscordUrl?: string;
+          contactEmail?: string;
           dbConnected?: boolean;
           dbError?: string | null;
         };
@@ -291,6 +297,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         if (typeof data.atlosWidgetUrl === "string" && data.atlosWidgetUrl) {
           setAtlosWidgetUrl(data.atlosWidgetUrl);
+        }
+        if (typeof data.contactDiscordUrl === "string") {
+          setContactDiscordUrl(data.contactDiscordUrl);
+        }
+        if (typeof data.contactEmail === "string") {
+          setContactEmail(data.contactEmail);
         }
         if (data.dbConnected && Array.isArray(data.products) && data.products.length > 0) {
           const liveProducts = data.products as Product[];
@@ -331,6 +343,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           atlosEnabled?: boolean;
           atlosMerchantId?: string;
           atlosWidgetUrl?: string;
+          contactDiscordUrl?: string;
+          contactEmail?: string;
           dbConnected?: boolean;
           dbError?: string | null;
         };
@@ -347,6 +361,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         if (typeof data.atlosWidgetUrl === "string" && data.atlosWidgetUrl) {
           setAtlosWidgetUrl(data.atlosWidgetUrl);
+        }
+        if (typeof data.contactDiscordUrl === "string") {
+          setContactDiscordUrl(data.contactDiscordUrl);
+        }
+        if (typeof data.contactEmail === "string") {
+          setContactEmail(data.contactEmail);
         }
         if (data.dbConnected && Array.isArray(data.products) && data.products.length > 0) {
           const liveProducts = data.products as Product[];
@@ -728,6 +748,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     atlosEnabled,
     atlosMerchantId,
     atlosWidgetUrl,
+    contactDiscordUrl,
+    contactEmail,
     refreshFromDatabase,
     loadAdminData,
     createVaultListing,
@@ -750,8 +772,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setIsBagOpen,
     isSearchOpen,
     setIsSearchOpen,
-    isAccountOpen,
-    setIsAccountOpen,
+    isContactOpen,
+    setIsContactOpen,
     selectedProduct,
     setSelectedProduct,
     infoModalKey,

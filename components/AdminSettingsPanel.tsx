@@ -25,6 +25,8 @@ interface PublicSettings {
   discordSalesWebhookUrl: string;
   discordStockWebhookUrl: string;
   discordDropsWebhookUrl: string;
+  contactDiscordUrl: string;
+  contactEmail: string;
   lowStockThreshold: number;
 }
 
@@ -114,6 +116,8 @@ export function AdminSettingsPanel({
   const [discordSalesWebhookUrl, setDiscordSalesWebhookUrl] = useState("");
   const [discordStockWebhookUrl, setDiscordStockWebhookUrl] = useState("");
   const [discordDropsWebhookUrl, setDiscordDropsWebhookUrl] = useState("");
+  const [contactDiscordUrl, setContactDiscordUrl] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
   const [lowStockThreshold, setLowStockThreshold] = useState("2");
 
   const [banner, setBanner] = useState<{
@@ -165,6 +169,8 @@ export function AdminSettingsPanel({
         setDiscordSalesWebhookUrl(s.discordSalesWebhookUrl);
         setDiscordStockWebhookUrl(s.discordStockWebhookUrl);
         setDiscordDropsWebhookUrl(s.discordDropsWebhookUrl);
+        setContactDiscordUrl(s.contactDiscordUrl || "");
+        setContactEmail(s.contactEmail || "");
         setLowStockThreshold(String(s.lowStockThreshold));
       } catch {
         // ignore
@@ -208,6 +214,8 @@ export function AdminSettingsPanel({
           discordSalesWebhookUrl,
           discordStockWebhookUrl,
           discordDropsWebhookUrl,
+          contactDiscordUrl: contactDiscordUrl.trim(),
+          contactEmail: contactEmail.trim(),
           lowStockThreshold: Number(lowStockThreshold) || 2,
         }),
       });
@@ -240,6 +248,8 @@ export function AdminSettingsPanel({
         setAtlosWidgetUrl(
           data.settings.atlosWidgetUrl || "https://atlos.io/packages/app/atlos.js"
         );
+        setContactDiscordUrl(data.settings.contactDiscordUrl || "");
+        setContactEmail(data.settings.contactEmail || "");
         setHasSmtpPass(data.settings.hasSmtpPassword);
       }
       setMongodbUri("");
@@ -927,6 +937,51 @@ export function AdminSettingsPanel({
           >
             {testingDiscord ? "PINGING DISCORD..." : "TEST DISCORD WEBHOOK"}
           </button>
+
+          <div className="pt-4 border-t border-[#e5e5e3] space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-[9.5px] font-semibold uppercase tracking-[0.18em] text-[#111111]">
+                PUBLIC CONTACT &amp; CONCIERGE LINKS
+              </p>
+              <span className="text-[8.5px] uppercase tracking-[0.14em] text-[#666666]">
+                SHOWN ON STOREFRONT
+              </span>
+            </div>
+
+            <div>
+              <label
+                htmlFor="contact-discord-url"
+                className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-1.5"
+              >
+                PUBLIC DISCORD INVITE / SERVER URL
+              </label>
+              <input
+                id="contact-discord-url"
+                type="url"
+                value={contactDiscordUrl}
+                onChange={(e) => setContactDiscordUrl(e.target.value)}
+                placeholder="https://discord.gg/your-invite"
+                className="w-full border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-[11px] focus:outline-none focus:border-[#111111]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="contact-support-email"
+                className="block text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666] mb-1.5"
+              >
+                PUBLIC SUPPORT / CONCIERGE EMAIL
+              </label>
+              <input
+                id="contact-support-email"
+                type="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                placeholder="support@yourdomain.com"
+                className="w-full border border-[#dcdcd8] bg-white px-3 py-2 font-mono text-[11px] focus:outline-none focus:border-[#111111]"
+              />
+            </div>
+          </div>
         </section>
       </div>
 
