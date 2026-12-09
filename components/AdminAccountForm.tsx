@@ -142,6 +142,16 @@ export function AdminAccountForm({
   const [credentialUnits, setCredentialUnits] = useState<CredentialUnitInput[]>([
     createEmptyUnit(1),
   ]);
+  const [stockMode, setStockMode] = useState<"UNITS" | "CUSTOM">(
+    existingProduct?.stockMode === "CUSTOM" ? "CUSTOM" : "UNITS"
+  );
+  const [customStock, setCustomStock] = useState(() =>
+    existingProduct ? String(Math.max(0, existingProduct.stock)) : "10"
+  );
+  const [bulkAddCount, setBulkAddCount] = useState("5");
+  const [bulkPasteOpen, setBulkPasteOpen] = useState(false);
+  const [bulkPasteText, setBulkPasteText] = useState("");
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>(
     {}
   );
@@ -184,6 +194,7 @@ export function AdminAccountForm({
         if (!active) return;
         if (Array.isArray(data.units)) {
           setCredentialUnits(data.units);
+          setRotateCredentials(true);
         } else if (data.decrypted) {
           setCredentialUnits([
             {
@@ -197,6 +208,7 @@ export function AdminAccountForm({
               status: "AVAILABLE",
             },
           ]);
+          setRotateCredentials(true);
         }
       } catch {
         // ignore if vault does not exist yet
@@ -274,18 +286,82 @@ export function AdminAccountForm({
     );
   };
 
-  const addCredentialUnit = () => {
+  const addCredentialUnit = (countToAdd = 1) => {
+    const qty = Math.max(1, Math.min(200, Math.floor(countToAdd) || 1));
+    const seed = Date.now();
+    setRotateCredentials(true);
     setCredentialUnits((prev) => [
       ...prev,
-      createEmptyUnit(prev.length + 1, String(Date.now())),
+      ...Array.from({ length: qty }, (_, offset) =>
+        createEmptyUnit(prev.length + offset + 1, `${seed}-${offset}`)
+      ),
     ]);
+    if (qty > 1) {
+      setBulkNotice(`Added ${qty} empty stock units below.`);
+    }
+  };
+
+  const handleBulkPasteImport = () => {
+    const lines = bulkPasteText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      setBulkNotice("Paste at least one line (e.g. username:password or key code).");
+      return;
+    }
+
+    const seed = Date.now();
+    setRotateCredentials(true);
+    setCredentialUnits((prev) => {
+      const hasOnlySingleBlank =
+        prev.length === 1 &&
+        !prev[0].username.trim() &&
+        !prev[0].password &&
+        !prev[0].originalEmail.trim() &&
+        !prev[0].backupCodes.trim();
+      const base = hasOnlySingleBlank ? [] : prev;
+      const imported: CredentialUnitInput[] = lines.map((line, idx) => {
+        const sep = line.includes("|") ? "|" : line.includes(",") ? "," : ":";
+        const parts = line.split(sep).map((p) => p.trim());
+        const unitNumber = base.length + idx + 1;
+        if (parts.length >= 2) {
+          return {
+            id: `unit-${seed}-${idx}`,
+            label: `Unit #${String(unitNumber).padStart(2, "0")}`,
+            username: parts[0] || "",
+            password: parts[1] || "",
+            originalEmail: parts[2] || "",
+            emailPasswordOrPin: parts[3] || "",
+            backupCodes: parts.slice(4).join(" | "),
+            status: "AVAILABLE",
+          };
+        }
+        return {
+          id: `unit-${seed}-${idx}`,
+          label: `Unit #${String(unitNumber).padStart(2, "0")}`,
+          username: line,
+          password: "KEY / DIRECT CODE",
+          originalEmail: "",
+          emailPasswordOrPin: "",
+          backupCodes: line,
+          status: "AVAILABLE",
+        };
+      });
+      return [...base, ...imported];
+    });
+    setBulkNotice(`Imported ${lines.length} stock unit(s) into the encrypted vault.`);
+    setBulkPasteText("");
+    setBulkPasteOpen(false);
   };
 
   const removeCredentialUnit = (unitId: string) => {
+    setRotateCredentials(true);
     setCredentialUnits((prev) => prev.filter((u) => u.id !== unitId));
   };
 
   const clearAllCredentialUnits = () => {
+    setRotateCredentials(true);
     setCredentialUnits([]);
   };
 
@@ -353,6 +429,11 @@ export function AdminAccountForm({
         status,
         broadcastDiscord,
         updateCredentials: rotateCredentials,
+        stockMode,
+        customStock:
+          stockMode === "CUSTOM"
+            ? Math.max(0, Math.floor(Number(customStock) || 0))
+            : undefined,
         credentialsList: credentialUnits,
       });
 
@@ -396,6 +477,11 @@ export function AdminAccountForm({
       gallery: cleanedGallery,
       status,
       broadcastDiscord,
+      stockMode,
+      customStock:
+        stockMode === "CUSTOM"
+          ? Math.max(0, Math.floor(Number(customStock) || 0))
+          : undefined,
       credentialsList: credentialUnits,
     });
 
@@ -873,7 +959,9 @@ export function AdminAccountForm({
                 <p className="font-mono text-[10px] text-[#666666] mt-1">
                   {credentialUnits.length} UNIT
                   {credentialUnits.length === 1 ? "" : "S"} CONFIGURED &middot;{" "}
-                  {availableUnitsCount} AVAILABLE STOCK
+                  {stockMode === "CUSTOM"
+                    ? `${Math.max(0, Math.floor(Number(customStock) || 0))} CUSTOM STOCK`
+                    : `${availableUnitsCount} AVAILABLE STOCK`}
                 </p>
               </div>
               <span className="font-mono text-[11px] font-medium text-[#932828]">
@@ -882,10 +970,144 @@ export function AdminAccountForm({
             </div>
 
             <p className="text-[11px] text-[#777777] leading-relaxed">
-              Add one or multiple credential sets below. Every unit is encrypted
-              with AES-256-GCM in MongoDB until buyer payment clears escrow or
-              instant OTT dispatch triggers.
+              Add as many credential units as needed (no unit limit) or paste bulk{" "}
+              <code className="font-mono text-[10.5px]">username:password</code>{" "}
+              lines. All units are encrypted with AES-256-GCM in MongoDB.
             </p>
+
+            {/* Stock Mode & Quick Bulk Stock Controls */}
+            <div className="border border-[#dcdcd8] bg-white p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[9px] font-semibold uppercase tracking-[0.18em] text-[#666666]">
+                  STOCK COUNT MODE
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setStockMode("UNITS")}
+                    className={`px-2.5 py-1 text-[9px] uppercase tracking-[0.14em] border cursor-pointer ${
+                      stockMode === "UNITS"
+                        ? "border-[#111111] bg-[#111111] text-white font-semibold"
+                        : "border-[#dcdcd8] bg-white text-[#555555] hover:border-[#111111]"
+                    }`}
+                  >
+                    AUTO ({availableUnitsCount} UNITS)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStockMode("CUSTOM")}
+                    className={`px-2.5 py-1 text-[9px] uppercase tracking-[0.14em] border cursor-pointer ${
+                      stockMode === "CUSTOM"
+                        ? "border-[#111111] bg-[#111111] text-white font-semibold"
+                        : "border-[#dcdcd8] bg-white text-[#555555] hover:border-[#111111]"
+                    }`}
+                  >
+                    CUSTOM QUANTITY
+                  </button>
+                </div>
+              </div>
+
+              {stockMode === "CUSTOM" && (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-1 border-t border-[#ecece9]">
+                  <div className="flex-1">
+                    <label
+                      htmlFor="custom-stock-input"
+                      className="block text-[9px] font-semibold uppercase tracking-[0.16em] text-[#666666] mb-1"
+                    >
+                      STOREFRONT STOCK QUANTITY (SHARED / REUSABLE STOCK)
+                    </label>
+                    <input
+                      id="custom-stock-input"
+                      type="number"
+                      min={0}
+                      value={customStock}
+                      onChange={(e) => setCustomStock(e.target.value)}
+                      className="w-full border border-[#dcdcd8] bg-white px-3 py-1.5 font-mono text-xs text-[#111111] focus:outline-none focus:border-[#111111]"
+                    />
+                  </div>
+                  <p className="text-[10px] text-[#777777] sm:max-w-[230px]">
+                    Buyers can purchase up to this stock count even if 1 shared credential unit is configured below.
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#ecece9]">
+                <button
+                  type="button"
+                  onClick={() => addCredentialUnit(1)}
+                  className="border border-[#dcdcd8] bg-[#faf9f6] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#111111] hover:border-[#111111] cursor-pointer"
+                >
+                  +1 UNIT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addCredentialUnit(5)}
+                  className="border border-[#dcdcd8] bg-[#faf9f6] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#111111] hover:border-[#111111] cursor-pointer"
+                >
+                  +5 UNITS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addCredentialUnit(10)}
+                  className="border border-[#dcdcd8] bg-[#faf9f6] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#111111] hover:border-[#111111] cursor-pointer"
+                >
+                  +10 UNITS
+                </button>
+                <div className="inline-flex items-center border border-[#dcdcd8] bg-white">
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={bulkAddCount}
+                    onChange={(e) => setBulkAddCount(e.target.value)}
+                    aria-label="Number of stock units to add"
+                    className="w-14 px-2 py-1 font-mono text-[10.5px] text-[#111111] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addCredentialUnit(Number(bulkAddCount) || 1)}
+                    className="border-l border-[#dcdcd8] bg-[#faf9f6] px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#111111] hover:bg-[#111111] hover:text-white cursor-pointer"
+                  >
+                    + ADD UNITS
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkPasteOpen((v) => !v)}
+                  className="ml-auto border border-[#111111] bg-white px-2.5 py-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#111111] hover:bg-[#111111] hover:text-white cursor-pointer"
+                >
+                  {bulkPasteOpen ? "HIDE BULK PASTE" : "BULK PASTE LINES"}
+                </button>
+              </div>
+
+              {bulkPasteOpen && (
+                <div className="space-y-2 pt-2 border-t border-[#ecece9]">
+                  <label className="block text-[9px] font-semibold uppercase tracking-[0.16em] text-[#666666]">
+                    PASTE STOCK LINES (1 UNIT PER LINE: user:pass OR user:pass:oge:ogePass OR single key)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={bulkPasteText}
+                    onChange={(e) => setBulkPasteText(e.target.value)}
+                    placeholder={"account1@mail.com:pass123\naccount2@mail.com:pass456\naccount3@mail.com:pass789\naccount4@mail.com:pass000"}
+                    className="w-full border border-[#dcdcd8] bg-[#faf9f6] p-2.5 font-mono text-[11px] text-[#111111] focus:outline-none focus:border-[#111111]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleBulkPasteImport}
+                    className="bg-[#111111] text-white px-4 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] hover:bg-[#2a2a2a] cursor-pointer"
+                  >
+                    IMPORT LINES INTO STOCK
+                  </button>
+                </div>
+              )}
+
+              {bulkNotice && (
+                <p className="text-[10.5px] font-mono text-[#111111] bg-[#faf9f6] border border-[#dcdcd8] px-2.5 py-1.5">
+                  {bulkNotice}
+                </p>
+              )}
+            </div>
 
             {mode === "edit" && (
               <div className="border border-[#dcdcd8] bg-white p-3 flex flex-wrap items-center justify-between gap-3">
@@ -1094,8 +1316,8 @@ export function AdminAccountForm({
 
               <button
                 type="button"
-                disabled={mode === "edit" && !rotateCredentials}
-                onClick={addCredentialUnit}
+                disabled={loadingCredentials}
+                onClick={() => addCredentialUnit(1)}
                 className="w-full border border-dashed border-[#111111] bg-white py-2.5 px-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] hover:bg-[#111111] hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 + ADD ANOTHER CREDENTIAL UNIT

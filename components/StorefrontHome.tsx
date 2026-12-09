@@ -324,6 +324,7 @@ export function StorefrontHome({
             <div
               role="button"
               tabIndex={0}
+              aria-label="Explore Gaming Archives Division"
               onClick={() => scrollToCatalogue("GAMING")}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -364,6 +365,7 @@ export function StorefrontHome({
             <div
               role="button"
               tabIndex={0}
+              aria-label="Explore OTT and Cinema Division"
               onClick={() => scrollToCatalogue("OTT")}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {

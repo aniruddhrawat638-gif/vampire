@@ -124,6 +124,19 @@ async function handleAtlosVerify(params: {
       order: sanitizeOrderForClient(order),
     });
   } catch (err) {
+    if (isLocallyExpired && !effectiveTxId) {
+      await ordersCol.updateOne(
+        { id: order.id },
+        { $set: { status: "EXPIRED" } }
+      );
+      return NextResponse.json({
+        paid: false,
+        status: "EXPIRED",
+        expired: true,
+        expiresAt: order.expiresAt || new Date(sessionExpiresMs).toISOString(),
+        order: sanitizeOrderForClient({ ...order, status: "EXPIRED" }),
+      });
+    }
     return NextResponse.json(
       {
         paid: false,

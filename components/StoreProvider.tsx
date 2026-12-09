@@ -71,6 +71,8 @@ export interface CreateListingPayload {
   gallery?: string[];
   status: "published" | "draft";
   broadcastDiscord: boolean;
+  stockMode?: "UNITS" | "CUSTOM";
+  customStock?: number;
   credentials?: {
     username: string;
     password: string;

@@ -64,6 +64,8 @@ interface UpdateProductBody {
   status?: "published" | "draft";
   broadcastDiscord?: boolean;
   updateCredentials?: boolean;
+  stockMode?: "UNITS" | "CUSTOM";
+  customStock?: number;
   credentials?: VaultCredentials;
   credentialsList?: VaultCredentialUnit[];
 }
@@ -166,9 +168,15 @@ export async function PUT(
       ? normalizeUnits(body.credentialsList, body.credentials)
       : null;
 
-  const availableCount = units
-    ? units.filter((u) => u.status === "AVAILABLE").length
-    : existing.stock;
+  const stockMode =
+    body.stockMode ?? existing.stockMode ?? "UNITS";
+
+  const availableCount =
+    stockMode === "CUSTOM" && body.customStock !== undefined
+      ? Math.max(0, Math.floor(Number(body.customStock) || 0))
+      : units
+        ? units.filter((u) => u.status === "AVAILABLE").length
+        : existing.stock;
 
   const hasAnyOge = units
     ? units.some((u) => Boolean(u.originalEmail))
@@ -192,6 +200,7 @@ export async function PUT(
     platform,
     status,
     stock: Math.max(0, availableCount),
+    stockMode,
     featured: status === "published",
     broadcastDiscord: Boolean(body.broadcastDiscord),
     shortDesc: `${platform} · ${region} · ${custody}`,

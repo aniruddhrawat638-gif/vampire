@@ -164,7 +164,7 @@ export async function checkAtlosPaymentStatus(params: {
     take: 25,
   });
 
-  if (records.length === 0 || (targetTx && !records.some((r) => normalizeHash(extractTxHash(r)) === targetTx))) {
+  if (targetTx && !records.some((r) => normalizeHash(extractTxHash(r)) === targetTx)) {
     const recent = await queryAtlosTransactions({
       merchantId,
       apiSecret,

@@ -295,7 +295,9 @@ export function Overlays() {
     "FAMGATEWAY_UPI" | "ATLOS_CRYPTO"
   >("FAMGATEWAY_UPI");
   const [txIdInput, setTxIdInput] = useState("");
+  const [atlosCheckoutOpened, setAtlosCheckoutOpened] = useState(false);
   const [openingAtlosWidget, setOpeningAtlosWidget] = useState(false);
+  const inFlightVerifyRef = useRef(false);
   const [creatingPayment, setCreatingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [verifyWarning, setVerifyWarning] = useState<string | null>(null);
@@ -314,6 +316,7 @@ export function Overlays() {
     "ALL" | "PAYMENT PENDING" | "DISPATCHED" | "EXPIRED"
   >("ALL");
   const [verifyingNow, setVerifyingNow] = useState(false);
+  const [quickViewQty, setQuickViewQty] = useState(1);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [hiddenSecretIds, setHiddenSecretIds] = useState<
     Record<string, boolean>
@@ -396,8 +399,14 @@ export function Overlays() {
       methodOverride?: "FAMGATEWAY_UPI" | "ATLOS_CRYPTO",
       txIdOverride?: string
     ) => {
-      setVerifyingNow(true);
-      setVerifyWarning(null);
+      if (inFlightVerifyRef.current && !forceCheck) {
+        return;
+      }
+      inFlightVerifyRef.current = true;
+      if (forceCheck) {
+        setVerifyingNow(true);
+        setVerifyWarning(null);
+      }
       try {
         const token = tokenOverride || readStoredToken(orderId) || "";
         const savedOrder = readStoredClientOrders().find(
@@ -554,18 +563,31 @@ export function Overlays() {
           });
           setPaymentError(
             data.status === "FAILED"
-              ? "UPI payment failed. Generate a fresh session to retry."
-              : "UPI payment session expired after 5 minutes."
+              ? "Payment failed. Generate a fresh session to retry."
+              : method === "ATLOS_CRYPTO"
+                ? "Crypto payment session expired after 15 minutes."
+                : "UPI payment session expired after 5 minutes."
           );
-        } else if (data.verifyWarning) {
+        } else if (forceCheck && data.verifyWarning) {
           setVerifyWarning(data.verifyWarning);
-        } else if (!res.ok && data.error) {
+        } else if (forceCheck && !res.ok && data.error) {
           setVerifyWarning(data.error);
+        } else if (forceCheck && method === "ATLOS_CRYPTO" && data.status === "PENDING") {
+          setVerifyWarning(
+            activeTxId
+              ? "TxID checked — payment is not confirmed on ATLOS yet. Once confirmed on-chain, click VERIFY TXID again or wait for auto-verify."
+              : "No confirmed ATLOS transaction matched this Order ID yet. Complete ATLOS checkout or paste your TxID above."
+          );
         }
       } catch {
-        setVerifyWarning("Checking gateway status — retrying automatically...");
+        if (forceCheck) {
+          setVerifyWarning("Unable to reach payment gateway right now — please retry in a moment.");
+        }
       } finally {
-        setVerifyingNow(false);
+        inFlightVerifyRef.current = false;
+        if (forceCheck) {
+          setVerifyingNow(false);
+        }
       }
     },
     [clearCart, refreshFromDatabase]
@@ -621,6 +643,7 @@ export function Overlays() {
         }
         if (savedPending?.orderId === urlOrderId) {
           setPendingUpi(savedPending);
+          if (savedPending.txId) setTxIdInput(savedPending.txId);
           const diff = Math.max(
             0,
             Math.floor((Date.parse(savedPending.expiresAt) - Date.now()) / 1000)
@@ -633,6 +656,7 @@ export function Overlays() {
 
       if (savedPending) {
         setPendingUpi(savedPending);
+        if (savedPending.txId) setTxIdInput(savedPending.txId);
         const diff = Math.max(
           0,
           Math.floor((Date.parse(savedPending.expiresAt) - Date.now()) / 1000)
@@ -666,7 +690,9 @@ export function Overlays() {
         void verifyPaymentOrder(
           pendingUpi.orderId,
           pendingUpi.receiptToken,
-          true
+          true,
+          pendingUpi.paymentMethod,
+          pendingUpi.txId
         );
       }
     }, 1000);
@@ -674,17 +700,38 @@ export function Overlays() {
     return () => window.clearInterval(timer);
   }, [pendingUpi, verifyPaymentOrder]);
 
-  // Auto-verify UPI payment every 3 seconds + immediately when returning from UPI app/tab
+  // Background auto-verify: calm 10s interval for active ATLOS crypto sessions (only once checkout opened or TxID submitted), 4s for FamGateway UPI
   useEffect(() => {
     if (!pendingUpi) return;
 
+    const isCrypto = pendingUpi.paymentMethod === "ATLOS_CRYPTO";
+    const shouldPollCrypto =
+      isCrypto && (Boolean(pendingUpi.txId) || atlosCheckoutOpened);
+
+    if (isCrypto && !shouldPollCrypto) {
+      return;
+    }
+
+    const intervalMs = isCrypto ? 10000 : 4000;
     const poll = window.setInterval(() => {
-      void verifyPaymentOrder(pendingUpi.orderId, pendingUpi.receiptToken);
-    }, 3000);
+      void verifyPaymentOrder(
+        pendingUpi.orderId,
+        pendingUpi.receiptToken,
+        false,
+        pendingUpi.paymentMethod,
+        pendingUpi.txId
+      );
+    }, intervalMs);
 
     const handleResumeCheck = () => {
       if (document.visibilityState === "visible") {
-        void verifyPaymentOrder(pendingUpi.orderId, pendingUpi.receiptToken);
+        void verifyPaymentOrder(
+          pendingUpi.orderId,
+          pendingUpi.receiptToken,
+          false,
+          pendingUpi.paymentMethod,
+          pendingUpi.txId
+        );
       }
     };
 
@@ -696,7 +743,7 @@ export function Overlays() {
       window.removeEventListener("focus", handleResumeCheck);
       document.removeEventListener("visibilitychange", handleResumeCheck);
     };
-  }, [pendingUpi, verifyPaymentOrder]);
+  }, [pendingUpi, atlosCheckoutOpened, verifyPaymentOrder]);
 
   const startCheckoutSession = async (
     emailOverride?: string,
@@ -717,6 +764,7 @@ export function Overlays() {
     setExpiredSession(null);
     setVerifiedReceipt(null);
     setTxIdInput("");
+    setAtlosCheckoutOpened(false);
 
     try {
       const endpoint =
@@ -833,6 +881,7 @@ export function Overlays() {
   const launchAtlosWidget = async (session: PendingUpiSession) => {
     const win = window as AtlosWidgetWindow;
     setOpeningAtlosWidget(true);
+    setAtlosCheckoutOpened(true);
     setVerifyWarning(null);
     const widgetScriptUrl =
       atlosWidgetUrl || "https://atlos.io/packages/app/atlos.js";
@@ -1151,7 +1200,7 @@ export function Overlays() {
                           <input
                             id="atlos-txid-input"
                             type="text"
-                            value={txIdInput || pendingUpi.txId || ""}
+                            value={txIdInput}
                             onChange={(e) => setTxIdInput(e.target.value)}
                             placeholder="0x... or blockchain TxID"
                             className="flex-1 border border-[#dcdcd8] px-2.5 py-1.5 font-mono text-[11px] text-[#111111] focus:outline-none focus:border-[#111111]"
@@ -1161,9 +1210,15 @@ export function Overlays() {
                             disabled={verifyingNow}
                             onClick={() => {
                               const submitted = txIdInput.trim();
+                              if (!submitted) {
+                                setVerifyWarning(
+                                  "Paste your blockchain TxID hash first to verify by TxID, or click VERIFY NOW to check by Order ID."
+                                );
+                                return;
+                              }
                               const updated: PendingUpiSession = {
                                 ...pendingUpi,
-                                txId: submitted || pendingUpi.txId,
+                                txId: submitted,
                               };
                               window.localStorage.setItem(
                                 PENDING_UPI_KEY,
@@ -1175,7 +1230,7 @@ export function Overlays() {
                                 pendingUpi.receiptToken,
                                 true,
                                 "ATLOS_CRYPTO",
-                                updated.txId
+                                submitted
                               );
                             }}
                             className="bg-[#111111] text-white px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.16em] hover:bg-[#2a2a2a] disabled:opacity-50 cursor-pointer shrink-0"
@@ -1184,7 +1239,7 @@ export function Overlays() {
                           </button>
                         </div>
                         <p className="text-[10px] text-[#777777]">
-                          We automatically match your Order ID or submitted TxID against ATLOS confirmed transactions every 3 seconds.
+                          Auto-checks ATLOS every 10 seconds once you open checkout or submit a TxID (zero lag while typing).
                         </p>
                       </div>
                     </div>
@@ -1236,7 +1291,11 @@ export function Overlays() {
                         ? pendingUpi.paymentMethod === "ATLOS_CRYPTO"
                           ? "VERIFYING WITH ATLOS..."
                           : "VERIFYING WITH FAMGATEWAY..."
-                        : "AUTO-VERIFYING EVERY 3S..."}
+                        : pendingUpi.paymentMethod === "ATLOS_CRYPTO"
+                          ? pendingUpi.txId || atlosCheckoutOpened
+                            ? "AUTO-VERIFYING CRYPTO (10S)..."
+                            : "OPEN CHECKOUT OR PASTE TXID"
+                          : "AUTO-VERIFYING UPI (4S)..."}
                     </span>
                     <button
                       type="button"
@@ -1283,7 +1342,9 @@ export function Overlays() {
                       Order {expiredSession.orderId}
                     </p>
                     <p className="text-xs text-[#555555] mt-1 leading-relaxed">
-                      The 5-minute UPI payment window elapsed before confirmation. Do not pay on the old QR code—generate a fresh UPI session or check once more if you already transferred.
+                      {expiredSession.paymentMethod === "ATLOS_CRYPTO"
+                        ? "The 15-minute crypto payment window elapsed before confirmation. Generate a fresh checkout session or click re-check below if you already transferred on-chain."
+                        : "The 5-minute UPI payment window elapsed before confirmation. Do not pay on the old QR code—generate a fresh UPI session or check once more if you already transferred."}
                     </p>
                   </div>
 
@@ -1678,9 +1739,18 @@ export function Overlays() {
                             >
                               -
                             </button>
-                            <span className="w-7 text-center text-[11px] tabular-nums">
-                              {item.quantity}
-                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={Math.max(1, product.stock)}
+                              value={item.quantity}
+                              onChange={(e) => {
+                                const parsed = Math.floor(Number(e.target.value) || 1);
+                                updateCartQty(item.productId, parsed);
+                              }}
+                              aria-label={`Quantity for ${product.title}`}
+                              className="w-10 text-center text-[11px] tabular-nums focus:outline-none bg-transparent"
+                            />
                             <button
                               type="button"
                               onClick={() => updateCartQty(item.productId, item.quantity + 1)}
@@ -1933,27 +2003,83 @@ export function Overlays() {
                 </ul>
               </div>
 
-              <div className="mt-7 pt-4 border-t border-[#ecece9] flex items-center gap-3">
-                <button
-                  type="button"
-                  disabled={selectedProduct.stock <= 0}
-                  onClick={() => {
-                    const res = addToCart(selectedProduct.id, 1);
-                    if (res.ok) {
-                      setSelectedProduct(null);
-                      setIsBagOpen(true);
-                    }
-                  }}
-                  className={`flex-1 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] transition-colors ${
-                    selectedProduct.stock <= 0
-                      ? "bg-[#932828] text-white cursor-not-allowed"
-                      : "bg-[#111111] text-white hover:bg-[#2a2a2a] cursor-pointer"
-                  }`}
-                >
-                  {selectedProduct.stock <= 0
-                    ? "OUT OF STOCK — UNAVAILABLE"
-                    : "ADD TO BAG"}
-                </button>
+              <div className="mt-7 pt-4 border-t border-[#ecece9] space-y-2.5">
+                <p className="text-[10px] font-mono text-[#666666]">
+                  AVAILABLE STOCK: {selectedProduct.stock} UNIT(S)
+                </p>
+                <div className="flex items-center gap-2.5">
+                  {selectedProduct.stock > 0 && (
+                    <div className="inline-flex items-center border border-[#dcdcd8] bg-white">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickViewQty((q) => Math.max(1, q - 1))
+                        }
+                        className="w-8 h-10 text-xs text-[#111111] hover:bg-[#f5f4f1] cursor-pointer"
+                        aria-label="Decrease quick-view quantity"
+                      >
+                        -
+                      </button>
+                      <input
+                        type="number"
+                        min={1}
+                        max={Math.max(1, selectedProduct.stock)}
+                        value={Math.min(
+                          Math.max(1, quickViewQty),
+                          Math.max(1, selectedProduct.stock)
+                        )}
+                        onChange={(e) => {
+                          const v = Math.floor(Number(e.target.value) || 1);
+                          setQuickViewQty(
+                            Math.min(
+                              Math.max(1, v),
+                              Math.max(1, selectedProduct.stock)
+                            )
+                          );
+                        }}
+                        aria-label="Quick-view quantity"
+                        className="w-11 h-10 text-center font-mono text-xs text-[#111111] focus:outline-none tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickViewQty((q) =>
+                            Math.min(Math.max(1, selectedProduct.stock), q + 1)
+                          )
+                        }
+                        className="w-8 h-10 text-xs text-[#111111] hover:bg-[#f5f4f1] cursor-pointer"
+                        aria-label="Increase quick-view quantity"
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={selectedProduct.stock <= 0}
+                    onClick={() => {
+                      const clamped = Math.min(
+                        Math.max(1, quickViewQty),
+                        Math.max(1, selectedProduct.stock)
+                      );
+                      const res = addToCart(selectedProduct.id, clamped);
+                      if (res.ok) {
+                        setQuickViewQty(1);
+                        setSelectedProduct(null);
+                        setIsBagOpen(true);
+                      }
+                    }}
+                    className={`flex-1 py-3.5 text-[10px] font-semibold uppercase tracking-[0.2em] transition-colors ${
+                      selectedProduct.stock <= 0
+                        ? "bg-[#932828] text-white cursor-not-allowed"
+                        : "bg-[#111111] text-white hover:bg-[#2a2a2a] cursor-pointer"
+                    }`}
+                  >
+                    {selectedProduct.stock <= 0
+                      ? "OUT OF STOCK — UNAVAILABLE"
+                      : `ADD TO BAG ×${Math.min(Math.max(1, quickViewQty), Math.max(1, selectedProduct.stock))}`}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

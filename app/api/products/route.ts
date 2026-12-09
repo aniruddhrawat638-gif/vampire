@@ -97,6 +97,8 @@ interface CreateProductBody {
   gallery?: string[];
   status?: "published" | "draft";
   broadcastDiscord?: boolean;
+  stockMode?: "UNITS" | "CUSTOM";
+  customStock?: number;
   credentials?: VaultCredentials;
   credentialsList?: VaultCredentialUnit[];
 }
@@ -196,6 +198,11 @@ export async function POST(req: NextRequest) {
 
   const units = normalizeUnits(body.credentialsList, body.credentials);
   const availableCount = units.filter((u) => u.status === "AVAILABLE").length;
+  const stockMode = body.stockMode === "CUSTOM" ? "CUSTOM" : "UNITS";
+  const resolvedStock =
+    stockMode === "CUSTOM"
+      ? Math.max(0, Math.floor(Number(body.customStock) || 0))
+      : Math.max(0, availableCount);
   const hasAnyOge = units.some((u) => Boolean(u.originalEmail));
 
   const custody: CustodyType =
@@ -236,7 +243,8 @@ export async function POST(req: NextRequest) {
     gallery,
     featured: status === "published",
     isNewDrop: true,
-    stock: Math.max(0, availableCount),
+    stock: resolvedStock,
+    stockMode,
     deliveryMethod:
       badge === "INSTANT DISPATCH"
         ? "Instant Automated Vault Dispatch"

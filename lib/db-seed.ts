@@ -20,7 +20,7 @@ export async function ensureSeedProducts(db: Db): Promise<void> {
   await productsCol.insertMany(docs);
 
   const vaultDocs = INITIAL_PRODUCTS.map((item) => {
-    const count = Math.max(1, Math.min(item.stock, 5));
+    const count = Math.max(1, item.stock);
     const units: VaultCredentialUnit[] = Array.from(
       { length: count },
       (_, idx) => ({

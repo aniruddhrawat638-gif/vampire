@@ -34,9 +34,9 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
       <div className="max-w-[1440px] mx-auto px-6 md:px-10 pt-14 pb-12">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-10 md:gap-8">
           <div>
-            <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
+            <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
               CLIENT SERVICES
-            </h3>
+            </h2>
             <ul className="space-y-2">
               <li>
                 <button
@@ -78,9 +78,9 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
           </div>
 
           <div>
-            <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
+            <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
               THE ARCHIVE
-            </h3>
+            </h2>
             <ul className="space-y-2">
               <li>
                 <button
@@ -122,9 +122,9 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
           </div>
 
           <div>
-            <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
+            <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
               LEGAL &amp; PROVENANCE
-            </h3>
+            </h2>
             <ul className="space-y-2">
               <li>
                 <button
@@ -157,9 +157,9 @@ export function Footer({ onSelectArchiveItem }: FooterProps) {
           </div>
 
           <div>
-            <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
+            <h2 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111111] mb-4">
               ESCROW &amp; SUPPORT
-            </h3>
+            </h2>
             <ul className="space-y-2">
               <li>
                 <Link href="/products" className={linkClass}>

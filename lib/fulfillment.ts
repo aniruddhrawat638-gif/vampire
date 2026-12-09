@@ -260,6 +260,7 @@ export async function fulfillVerifiedOrder(params: {
         { projection: { _id: 0 } }
       );
 
+      const isCustomStock = product?.stockMode === "CUSTOM";
       let remainingStock = Math.max(
         0,
         (product?.stock ?? line.quantity) - line.quantity
@@ -269,8 +270,25 @@ export async function fulfillVerifiedOrder(params: {
         try {
           const units = decryptVaultUnits(vaultDoc.encrypted);
           const availableUnits = units.filter((u) => u.status === "AVAILABLE");
-          const toClaim = availableUnits.slice(0, line.quantity);
-          const claimedIds = new Set(toClaim.map((u) => u.id));
+
+          let toClaim = availableUnits.slice(0, line.quantity);
+          // In CUSTOM/shared stock mode, if fewer unique units exist than stock count,
+          // reuse the shared template unit across requested quantity until stock hits 0.
+          if (
+            isCustomStock &&
+            availableUnits.length > 0 &&
+            toClaim.length < line.quantity
+          ) {
+            const templateUnit = availableUnits[availableUnits.length - 1];
+            const extraNeeded = line.quantity - toClaim.length;
+            toClaim = [
+              ...toClaim,
+              ...Array.from({ length: extraNeeded }, (_, idx) => ({
+                ...templateUnit,
+                label: `${templateUnit.label} (Copy ${toClaim.length + idx + 1})`,
+              })),
+            ];
+          }
 
           for (const unit of toClaim) {
             dispatchedForEmail.push({
@@ -280,26 +298,50 @@ export async function fulfillVerifiedOrder(params: {
             });
           }
 
-          // Remove purchased credentials from the encrypted vault
-          const remainingUnits = units.filter((u) => !claimedIds.has(u.id));
-          const reEncrypted = encryptVaultUnits(remainingUnits);
-          const vaultRemaining = remainingUnits.filter(
-            (u) => u.status === "AVAILABLE"
-          ).length;
+          if (isCustomStock) {
+            // Only remove claimed units if we still keep at least one template unit while stock > 0
+            const claimedIds = new Set(
+              availableUnits.slice(0, line.quantity).map((u) => u.id)
+            );
+            const afterRemoval = units.filter((u) => !claimedIds.has(u.id));
+            const remainingUnits =
+              remainingStock > 0 && afterRemoval.filter((u) => u.status === "AVAILABLE").length === 0
+                ? units
+                : afterRemoval;
+            const reEncrypted = encryptVaultUnits(remainingUnits);
+            await vaultsCol.updateOne(
+              { productId: line.productId },
+              {
+                $set: {
+                  unitCount: remainingUnits.length,
+                  encrypted: reEncrypted,
+                  updatedAt: new Date().toISOString(),
+                },
+              }
+            );
+          } else {
+            const claimedIds = new Set(toClaim.map((u) => u.id));
+            // Remove purchased credentials from the encrypted vault
+            const remainingUnits = units.filter((u) => !claimedIds.has(u.id));
+            const reEncrypted = encryptVaultUnits(remainingUnits);
+            const vaultRemaining = remainingUnits.filter(
+              (u) => u.status === "AVAILABLE"
+            ).length;
 
-          await vaultsCol.updateOne(
-            { productId: line.productId },
-            {
-              $set: {
-                unitCount: remainingUnits.length,
-                encrypted: reEncrypted,
-                updatedAt: new Date().toISOString(),
-              },
+            await vaultsCol.updateOne(
+              { productId: line.productId },
+              {
+                $set: {
+                  unitCount: remainingUnits.length,
+                  encrypted: reEncrypted,
+                  updatedAt: new Date().toISOString(),
+                },
+              }
+            );
+
+            if (units.length > 0) {
+              remainingStock = vaultRemaining;
             }
-          );
-
-          if (units.length > 0) {
-            remainingStock = vaultRemaining;
           }
         } catch {
           // Fall back to decrementing product.stock directly below

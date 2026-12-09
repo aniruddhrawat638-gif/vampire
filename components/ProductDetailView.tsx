@@ -29,6 +29,7 @@ export function ProductDetailView({ slug }: { slug: string }) {
   );
 
   const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [selectedQty, setSelectedQty] = useState(1);
   const galleryViewportRef = useRef<HTMLDivElement | null>(null);
   const galleryTrackRef = useRef<HTMLDivElement | null>(null);
   const detailsRef = useRef<HTMLDivElement | null>(null);
@@ -302,31 +303,99 @@ export function ProductDetailView({ slug }: { slug: string }) {
                 cart.find((c) => c.productId === product.id)?.quantity ?? 0;
               const isOut = product.stock <= 0;
               const isAtMax = product.stock > 0 && inBagQty >= product.stock;
+              const maxAddable = Math.max(1, product.stock - inBagQty);
+              const clampedQty = Math.min(Math.max(1, selectedQty), maxAddable);
               return (
                 <div className="mt-6 space-y-2.5">
-                  <button
-                    type="button"
-                    disabled={isOut}
-                    onClick={() => {
-                      const res = addToCart(product.id, 1);
-                      if (res.ok) {
-                        setIsBagOpen(true);
-                      }
-                    }}
-                    className={`w-full py-3.5 px-6 text-[10px] font-semibold uppercase tracking-[0.2em] transition-colors ${
-                      isOut
-                        ? "bg-[#932828] text-white cursor-not-allowed"
-                        : isAtMax
-                          ? "bg-[#444444] text-white hover:bg-[#111111] cursor-pointer"
-                          : "bg-[#0e0e0e] text-white hover:bg-[#2a2a2a] cursor-pointer"
-                    }`}
-                  >
-                    {isOut
-                      ? "OUT OF STOCK — CURRENTLY UNAVAILABLE"
-                      : isAtMax
-                        ? `OUT OF STOCK (${product.stock} IN BAG)`
-                        : `${product.ctaLabel} — ${formatPrice(product.priceUsd, currency, false, usdToInrRate)}`}
-                  </button>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[#666666]">
+                    <span>AVAILABLE STOCK: {product.stock} UNIT(S)</span>
+                    {inBagQty > 0 && <span>IN BAG: {inBagQty}</span>}
+                  </div>
+
+                  {!isOut && !isAtMax && (
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[9.5px] font-semibold uppercase tracking-[0.16em] text-[#666666]">
+                        QTY
+                      </span>
+                      <div className="inline-flex items-center border border-[#dcdcd8] bg-white">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedQty((q) => Math.max(1, q - 1))
+                          }
+                          className="w-9 h-9 text-xs text-[#111111] hover:bg-[#f5f4f1] cursor-pointer"
+                          aria-label="Decrease quantity to add"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={maxAddable}
+                          value={clampedQty}
+                          onChange={(e) => {
+                            const val = Math.floor(Number(e.target.value) || 1);
+                            setSelectedQty(
+                              Math.min(Math.max(1, val), maxAddable)
+                            );
+                          }}
+                          aria-label="Quantity to add"
+                          className="w-12 h-9 text-center font-mono text-xs text-[#111111] focus:outline-none tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedQty((q) => Math.min(maxAddable, q + 1))
+                          }
+                          className="w-9 h-9 text-xs text-[#111111] hover:bg-[#f5f4f1] cursor-pointer"
+                          aria-label="Increase quantity to add"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isOut}
+                        onClick={() => {
+                          const res = addToCart(product.id, clampedQty);
+                          if (res.ok) {
+                            setIsBagOpen(true);
+                          }
+                        }}
+                        className="flex-1 bg-[#0e0e0e] text-white hover:bg-[#2a2a2a] py-3 px-6 text-[10px] font-semibold uppercase tracking-[0.2em] transition-colors cursor-pointer"
+                      >
+                        {product.ctaLabel} &times;{clampedQty} —{" "}
+                        {formatPrice(
+                          product.priceUsd * clampedQty,
+                          currency,
+                          false,
+                          usdToInrRate
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {(isOut || isAtMax) && (
+                    <button
+                      type="button"
+                      disabled={isOut}
+                      onClick={() => {
+                        const res = addToCart(product.id, 1);
+                        if (res.ok) {
+                          setIsBagOpen(true);
+                        }
+                      }}
+                      className={`w-full py-3.5 px-6 text-[10px] font-semibold uppercase tracking-[0.2em] transition-colors ${
+                        isOut
+                          ? "bg-[#932828] text-white cursor-not-allowed"
+                          : "bg-[#444444] text-white hover:bg-[#111111] cursor-pointer"
+                      }`}
+                    >
+                      {isOut
+                        ? "OUT OF STOCK — CURRENTLY UNAVAILABLE"
+                        : `MAX STOCK (${product.stock} IN BAG)`}
+                    </button>
+                  )}
 
                   {stockNotice && (
                     <p className="text-[11px] text-[#932828] bg-[#fdf8f8] border border-[#932828]/40 px-3 py-2">

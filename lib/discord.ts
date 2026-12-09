@@ -50,11 +50,20 @@ export async function sendDiscordSalesAlert(params: {
       ? Math.max(0.01, params.amountUsd).toFixed(2)
       : params.amountUsd.toLocaleString("en-US");
 
+  const methodTag = (params.famgatewayOrderId || "").trim();
+  const isAtlos = methodTag.toLowerCase().includes("atlos");
+  const isManual = methodTag.toLowerCase().includes("manual");
+  const titlePrefix = isAtlos
+    ? "ATLOS Crypto Sale"
+    : isManual
+      ? "Manual Escrow Approval"
+      : "Verified UPI Sale";
+
   return postDiscordWebhook(url, {
     username: "Vampire Mart Vault",
     embeds: [
       {
-        title: `Verified UPI Sale · ${params.orderId}`,
+        title: `${titlePrefix} · ${params.orderId}`,
         color: 0x111111,
         fields: [
           { name: "Buyer Email", value: params.buyerEmail || "Collector", inline: true },
@@ -69,11 +78,15 @@ export async function sendDiscordSalesAlert(params: {
             inline: false,
           },
           {
-            name: "FamGateway Order",
-            value: params.famgatewayOrderId || "Direct",
+            name: "Payment Gateway",
+            value: methodTag || "FamGateway UPI",
             inline: true,
           },
-          { name: "UPI UTR", value: params.utr || "Verified", inline: true },
+          {
+            name: isAtlos ? "Crypto TxID" : "Reference / UTR",
+            value: params.utr || "Verified",
+            inline: true,
+          },
           {
             name: "Fulfillment",
             value: `${params.unitsRemoved} unit(s) removed from vault · Email ${

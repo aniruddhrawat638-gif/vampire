@@ -1,5 +1,11 @@
 import React, { Suspense } from "react";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+
+export const metadata: Metadata = {
+  title: "Operator Sign In",
+  robots: { index: false, follow: false },
+};
 import { headers } from "next/headers";
 import { connection } from "next/server";
 import {

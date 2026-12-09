@@ -59,8 +59,8 @@ export async function sendCredentialDispatchEmail(params: {
     const textLines = [
       `VAMPIRE MART — VERIFIED ARCHIVE DISPATCH`,
       `Order ID: ${orderId}`,
-      famgatewayOrderId ? `FamGateway Order ID: ${famgatewayOrderId}` : "",
-      utr ? `UPI UTR: ${utr}` : "",
+      famgatewayOrderId ? `Payment Gateway: ${famgatewayOrderId}` : "",
+      utr ? `Reference (UTR / TxID): ${utr}` : "",
       `Amount Paid: ₹${amountInr.toLocaleString("en-IN")} ($${usdLabel})`,
       ``,
       `DISPATCHED CREDENTIALS:`,
@@ -106,8 +106,8 @@ export async function sendCredentialDispatchEmail(params: {
         <h1 style="font-family:Georgia,serif;font-weight:400;font-size:28px;margin:8px 0 4px;">Credential Vault Handover</h1>
         <p style="font-size:12px;color:#555;margin:0 0 18px;">
           Order <strong>${escapeHtml(orderId)}</strong>
-          ${famgatewayOrderId ? `&middot; FamGateway <strong>${escapeHtml(famgatewayOrderId)}</strong>` : ""}
-          ${utr ? `&middot; UTR <strong>${escapeHtml(utr)}</strong>` : ""}
+          ${famgatewayOrderId ? `&middot; Gateway <strong>${escapeHtml(famgatewayOrderId)}</strong>` : ""}
+          ${utr ? `&middot; Ref <strong>${escapeHtml(utr)}</strong>` : ""}
         </p>
         ${htmlRows}
         <p style="font-size:11px;color:#777;margin-top:18px;border-top:1px solid #ecece9;padding-top:12px;">

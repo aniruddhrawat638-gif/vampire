@@ -112,6 +112,13 @@ export async function POST(
 
   if (body.action === "verify") {
     const settings = await loadAdminSettings(db);
+    const defaultTtlMs =
+      order.paymentMethod === "ATLOS_CRYPTO" ? 15 * 60 * 1000 : 5 * 60 * 1000;
+    const sessionExpiresMs = order.expiresAt
+      ? Date.parse(order.expiresAt)
+      : Date.parse(order.createdAt) + defaultTtlMs;
+    const isLocallyExpired =
+      Number.isFinite(sessionExpiresMs) && Date.now() > sessionExpiresMs;
 
     if (
       order.paymentMethod === "ATLOS_CRYPTO" ||
@@ -142,6 +149,21 @@ export async function POST(
           }
         }
 
+        if (atlos.orderStatus === "FAILED" || (isLocallyExpired && !suppliedRef)) {
+          await ordersCol.updateOne(
+            { id: order.id },
+            { $set: { status: "EXPIRED" } }
+          );
+          return NextResponse.json({
+            ok: true,
+            paid: false,
+            expired: true,
+            status: atlos.orderStatus === "FAILED" ? "FAILED" : "EXPIRED",
+            txId: atlos.txId || suppliedRef || order.txId,
+            order: sanitizeOrderForClient({ ...order, status: "EXPIRED" }),
+          });
+        }
+
         return NextResponse.json({
           ok: true,
           paid: false,
@@ -150,6 +172,19 @@ export async function POST(
           order: sanitizeOrderForClient(order),
         });
       } catch (err) {
+        if (isLocallyExpired && !suppliedRef) {
+          await ordersCol.updateOne(
+            { id: order.id },
+            { $set: { status: "EXPIRED" } }
+          );
+          return NextResponse.json({
+            ok: true,
+            paid: false,
+            expired: true,
+            status: "EXPIRED",
+            order: sanitizeOrderForClient({ ...order, status: "EXPIRED" }),
+          });
+        }
         return NextResponse.json(
           {
             error:
@@ -195,8 +230,33 @@ export async function POST(
 
       if (
         fgStatus.orderStatus === "EXPIRED" ||
-        fgStatus.orderStatus === "FAILED"
+        fgStatus.orderStatus === "FAILED" ||
+        isLocallyExpired
       ) {
+        await ordersCol.updateOne(
+          { id: order.id },
+          { $set: { status: "EXPIRED" } }
+        );
+        return NextResponse.json({
+          ok: true,
+          paid: false,
+          expired: true,
+          status:
+            fgStatus.orderStatus === "FAILED" && !isLocallyExpired
+              ? "FAILED"
+              : "EXPIRED",
+          order: sanitizeOrderForClient({ ...order, status: "EXPIRED" }),
+        });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        paid: false,
+        status: fgStatus.orderStatus,
+        order: sanitizeOrderForClient(order),
+      });
+    } catch (err) {
+      if (isLocallyExpired) {
         await ordersCol.updateOne(
           { id: order.id },
           { $set: { status: "EXPIRED" } }
@@ -209,14 +269,6 @@ export async function POST(
           order: sanitizeOrderForClient({ ...order, status: "EXPIRED" }),
         });
       }
-
-      return NextResponse.json({
-        ok: true,
-        paid: false,
-        status: fgStatus.orderStatus,
-        order: sanitizeOrderForClient(order),
-      });
-    } catch (err) {
       return NextResponse.json(
         {
           error:

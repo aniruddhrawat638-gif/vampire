@@ -36,6 +36,7 @@ export interface Product {
   featured: boolean;
   isNewDrop?: boolean;
   stock: number;
+  stockMode?: "UNITS" | "CUSTOM";
   deliveryMethod: string;
   warranty: string;
   provenance: string;
@@ -188,7 +189,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     ],
     featured: true,
     isNewDrop: true,
-    stock: 3,
+    stock: 10,
     deliveryMethod: "Direct Digital Key & Vault Receipt",
     warranty: "Verified Activation Guarantee",
     provenance: "Global Region-Free Edition · Concierge Pre-Allocation",
@@ -274,7 +275,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     ],
     featured: true,
     isNewDrop: false,
-    stock: 2,
+    stock: 10,
     deliveryMethod: "Full Credential & Email Handover",
     warranty: "12-Month Continuity Assurance",
     provenance: "Legacy Early-Supporter Archive · Full Credential Ownership",

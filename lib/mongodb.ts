@@ -7,11 +7,32 @@ import {
 declare global {
   var __vampireMongoClientPromise: Promise<MongoClient> | undefined;
   var __vampireMongoUri: string | undefined;
+  var __vampireIndexesEnsured: boolean | undefined;
 }
 
 export function resetMongoClientCache(): void {
   global.__vampireMongoClientPromise = undefined;
   global.__vampireMongoUri = undefined;
+  global.__vampireIndexesEnsured = undefined;
+}
+
+async function ensureDatabaseIndexes(db: Db): Promise<void> {
+  if (global.__vampireIndexesEnsured) return;
+  global.__vampireIndexesEnsured = true;
+  try {
+    await Promise.all([
+      db.collection("products").createIndex({ id: 1 }),
+      db.collection("products").createIndex({ slug: 1 }),
+      db.collection("products").createIndex({ status: 1, createdAt: -1 }),
+      db.collection("orders").createIndex({ id: 1 }),
+      db.collection("orders").createIndex({ famgatewayOrderId: 1 }),
+      db.collection("orders").createIndex({ status: 1, createdAt: -1 }),
+      db.collection("credential_vaults").createIndex({ productId: 1 }),
+      db.collection("uploaded_assets").createIndex({ id: 1 }),
+    ]);
+  } catch {
+    // Allow fallback cleanly if user lacks index creation privilege
+  }
 }
 
 export async function getMongoClient(overrideUri?: string): Promise<MongoClient> {
@@ -88,6 +109,7 @@ export async function getDatabaseIfAvailable(): Promise<{
   try {
     const db = await getDatabase();
     await db.command({ ping: 1 });
+    await ensureDatabaseIndexes(db);
     return { db, error: null };
   } catch (err) {
     resetMongoClientCache();

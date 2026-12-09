@@ -20,10 +20,11 @@ export function AllProductsView() {
   const searchParams = useSearchParams();
 
   const initialCat = searchParams.get("category");
+  const initialQ = searchParams.get("q") || "";
   const [categoryTab, setCategoryTab] = useState<CategoryTab>(
     initialCat === "GAMING" || initialCat === "OTT" ? initialCat : "ALL"
   );
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialQ);
   const [regionFilter, setRegionFilter] = useState<"ALL" | RegionType>("ALL");
   const [custodyFilter, setCustodyFilter] = useState<"ALL" | CustodyType>("ALL");
   const [sortBy, setSortBy] = useState<SortOption>("featured");
